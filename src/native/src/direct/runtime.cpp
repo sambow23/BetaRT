@@ -267,12 +267,20 @@ bool Runtime::events() {
 
 void Runtime::run(std::filesystem::path library, unsigned width, unsigned height) {
   try {
+#if defined(_WIN32)
+    // MCRTX_NATIVE_LOG=path: the runtime's log (SDL writes to the process's standard
+    // error handle) and the VR module's in a file, for launchers that keep the console.
+    if (const auto log = detail::readEnvironmentVariable("MCRTX_NATIVE_LOG"); !log.empty()) {
+      HANDLE file = CreateFileA(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, CREATE_ALWAYS,
+                                FILE_ATTRIBUTE_NORMAL, nullptr);
+      if (file != INVALID_HANDLE_VALUE) SetStdHandle(STD_ERROR_HANDLE, file);
+    }
+#endif
     // VR (MCRTX_VR=1, mcrtx-runtime.env): OpenRemix makes its XR session at startup
-    // (REMIX_XR, read when the runtime starts; set before it loads).
+    // (REMIX_XR, which it reads from the process's environment when it starts).
     if (detail::isTruthyEnvValue(detail::readEnvironmentVariable("MCRTX_VR").c_str())) {
 #if defined(_WIN32)
       SetEnvironmentVariableA("REMIX_XR", "1");
-      _putenv_s("REMIX_XR", "1");
 #else
       setenv("REMIX_XR", "1", 1);
 #endif

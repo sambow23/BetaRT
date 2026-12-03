@@ -4,7 +4,9 @@
 #include <remix/remix_xr_ext.h>
 #include <openxr/openxr.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -45,6 +47,25 @@ Quat yawQuat(float angle) { return {0, std::sin(angle / 2), 0, std::cos(angle / 
 float yawOf(const Quat &q) {
   const Vec3 forward = rotate(q, {0, 0, -1});
   return std::atan2(-forward[0], -forward[2]);
+}
+
+// Messages to stderr and, on Windows, to the process's standard error handle,
+// which MCRTX_NATIVE_LOG points at a file (this library's C runtime keeps the console's).
+void vrLog(const char *format, ...) {
+  char text[512];
+  va_list arguments;
+  va_start(arguments, format);
+  std::vsnprintf(text, sizeof(text), format, arguments);
+  va_end(arguments);
+  std::fprintf(stderr, "[mcrtx] VR: %s\n", text);
+#if defined(_WIN32)
+  if (HANDLE handle = GetStdHandle(STD_ERROR_HANDLE); handle && handle != INVALID_HANDLE_VALUE) {
+    char line[560];
+    const int length = std::snprintf(line, sizeof(line), "[mcrtx] VR: %s\r\n", text);
+    DWORD written = 0;
+    if (length > 0) WriteFile(handle, line, DWORD(std::min<int>(length, sizeof(line) - 1)), &written, nullptr);
+  }
+#endif
 }
 
 template<class T> T symbol(remixapi_HMODULE library, const char *name) {
@@ -123,7 +144,7 @@ struct Vr::Impl {
     info.subactionPaths = hands.data();
     XrAction result = XR_NULL_HANDLE;
     if (XR_FAILED(xrCreateAction(set, &info, &result)))
-      std::fprintf(stderr, "[mcrtx] VR: action %s could not be created\n", name);
+      vrLog("action %s could not be created", name);
     return result;
   }
   // Suggests one controller's bindings; a runtime without the profile refuses it alone.
@@ -138,7 +159,7 @@ struct Vr::Impl {
     info.countSuggestedBindings = uint32_t(list.size());
     info.suggestedBindings = list.data();
     if (XR_FAILED(xrSuggestInteractionProfileBindings(instance, &info)))
-      std::fprintf(stderr, "[mcrtx] VR: bindings for %s refused\n", profile);
+      vrLog("bindings for %s refused", profile);
   }
   float floatState(XrAction a, int hand) {
     XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO, nullptr};
@@ -171,7 +192,7 @@ struct Vr::Impl {
     if (!getProcAddr || !instance || !session || !space) return false;
 #define LOAD(name)                                                                                                     \
   if (!load(#name, name)) {                                                                                            \
-    std::fprintf(stderr, "[mcrtx] VR: %s missing\n", #name);                                                           \
+    vrLog("%s missing", #name);                                                                                         \
     return false;                                                                                                      \
   }
     XR_FUNCTIONS(LOAD)
@@ -229,7 +250,7 @@ struct Vr::Impl {
     attach.actionSets = &set;
     const XrResult attached = xrAttachSessionActionSets(session, &attach);
     if (XR_FAILED(attached)) {
-      std::fprintf(stderr, "[mcrtx] VR: action set not attached (XrResult %d)\n", int(attached));
+      vrLog("action set not attached (XrResult %d)", int(attached));
       return false;
     }
     for (int hand = 0; hand < 2; ++hand) {
@@ -280,11 +301,21 @@ bool Vr::start(remixapi_HMODULE library) {
   const auto claim = symbol<ClaimSession>(library, "remixapi_XrClaimSessionEXT");
   const auto setUnits = symbol<SetUnits>(library, "remixapi_XrSetUnitsPerMeterEXT");
   m->beginFrame = symbol<BeginFrame>(library, "remixapi_XrBeginFrameEXT");
-  if (!isActive || !getHandles || !m->beginFrame || !isActive()) return false;
+  if (!isActive || !getHandles || !m->beginFrame) {
+    vrLog("this OpenRemix has no XR extension");
+    return false;
+  }
+  if (!isActive()) {
+    vrLog("OpenRemix has no XR session (see its 'OpenRemix XR' messages)");
+    return false;
+  }
   // Action sets attach once per session: a fresh one if another claimed it.
   if (claim) {
     uint32_t renewed = 0;
-    if (claim(&renewed) != REMIXAPI_ERROR_CODE_SUCCESS) return false;
+    if (claim(&renewed) != REMIXAPI_ERROR_CODE_SUCCESS) {
+      vrLog("the session could not be claimed");
+      return false;
+    }
   }
   m->handles = {};
   m->handles.structSize = sizeof(m->handles);
@@ -295,7 +326,7 @@ bool Vr::start(remixapi_HMODULE library) {
   }
   if (setUnits) setUnits(1.0f); // a block is a meter
   m->active = true;
-  std::fprintf(stderr, "[mcrtx] VR: active (eyes %ux%u)\n", m->handles.eyeWidth, m->handles.eyeHeight);
+  vrLog("active (eyes %ux%u)", m->handles.eyeWidth, m->handles.eyeHeight);
   return true;
 }
 
