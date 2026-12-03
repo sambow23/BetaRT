@@ -367,7 +367,22 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
     adoptWindow(width, height);
 #endif
     // With the runtime's XR session (rtx.native.xr.enable): the head and controllers.
-    if (m_vr.start(m_library)) std::fprintf(stderr, "[mcrtx] VR mode\n");
+    if (m_vr.start(m_library)) {
+      // The view model at the hand: x,y,z (meters, grip axes), yaw,pitch,roll (degrees), scale.
+      float h[7] = {0, 0, 0, 0, 0, 0, .5f};
+      const auto text = detail::readEnvironmentVariable("MCRTX_VR_HAND");
+      if (!text.empty())
+        std::sscanf(text.c_str(), "%f,%f,%f,%f,%f,%f,%f", &h[0], &h[1], &h[2], &h[3], &h[4], &h[5], &h[6]);
+      const float d = 3.14159265f / 180, y = h[3] * d, p = h[4] * d, r = h[5] * d;
+      const float cy = std::cos(y), sy = std::sin(y), cp = std::cos(p), sp = std::sin(p), cr = std::cos(r), sr = std::sin(r);
+      // Ry * Rx * Rz, scaled, columns.
+      const float rotation[3][3] = {{cy * cr + sy * sp * sr, cp * sr, -sy * cr + cy * sp * sr},
+                                    {-cy * sr + sy * sp * cr, cp * cr, sy * sr + cy * sp * cr},
+                                    {sy * cp, -sp, cy * cp}};
+      for (int c = 0; c < 3; ++c)
+        for (int row = 0; row < 3; ++row) m_handAdjust[c][row] = rotation[c][row] * h[6];
+      m_handAdjust[3][0] = h[0]; m_handAdjust[3][1] = h[1]; m_handAdjust[3][2] = h[2]; m_handAdjust[3][3] = 1;
+    }
     const auto translucentWater = detail::readEnvironmentVariable("MCRTX_WATER_TRANSLUCENT");
     m_translucentWater = translucentWater.empty() || detail::isTruthyEnvValue(translucentWater.c_str());
     m_underwaterColor = kUnderwaterTransmittance;
@@ -1102,9 +1117,11 @@ void Runtime::framePacket(const Bytes &bytes) {
             }
         };
         const float anchor[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {-.56f, .52f, .72f, 1}};
+        float adjusted[4][4] = {};
         multiply(m_viewModelView, model, viewed);
         multiply(anchor, viewed, anchored);
-        multiply(hand, anchored, world);
+        multiply(m_handAdjust, anchored, adjusted);
+        multiply(hand, adjusted, world);
         for (int r = 0; r < 3; ++r)
           for (int c = 0; c < 4; ++c) info.transform.matrix[r][c] = world[c][r];
         info.categoryFlags &= ~uint32_t(REMIXAPI_INSTANCE_CATEGORY_BIT_VIEW_MODEL);

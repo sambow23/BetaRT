@@ -427,6 +427,13 @@ void Vr::beginFrame() {
       input.aimPitch = std::asin(std::fmax(-1.f, std::fmin(1.f, -d[1]))) * 57.2957795f;
     }
   }
+  // Every ~3 s (MCRTX_NATIVE_LOG): what the controllers report.
+  static unsigned frames = 0;
+  if (++frames % 270 == 1)
+    vrLog("frame %u: head %d aim %d (yaw %.0f pitch %.0f) grips %d %d move %.2f %.2f turn %.2f %.2f "
+          "triggers %.2f %.2f buttons %u", frames, int(v.haveHead), int(input.aimValid), input.aimYaw, input.aimPitch,
+          int(v.gripValid[0]), int(v.gripValid[1]), input.move[0], input.move[1], input.turn[0], input.turn[1],
+          input.trigger[0], input.trigger[1], unsigned(input.buttons));
   std::lock_guard lock(m_mutex);
   v.input = input;
 }

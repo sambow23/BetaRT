@@ -118,6 +118,8 @@ private:
   Vr m_vr;
   // The view model camera's view (column-major): VR draws the view model at the hand.
   float m_viewModelView[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
+  // MCRTX_VR_HAND: the hand at the grip, as offset (meters), yaw pitch roll (degrees), scale.
+  float m_handAdjust[4][4] = {};
   // Textures whose pixels are rewritten in place (Op::UpdateTexture). Without
   // the runtime's export an update recreates the texture, as before.
   struct DynamicTexture { std::uint32_t width = 0, height = 0; remixapi_Format format {}; bool dynamic = false; };

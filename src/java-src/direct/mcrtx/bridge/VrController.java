@@ -35,8 +35,27 @@ public final class VrController {
     public static boolean active() { return input != null; }
 
     /** Once per frame with the window's events (Display.poll). */
+    // MCRTX_NATIVE_LOG: what the game receives and does, every ~3 s, in mcrtx-vr.log.
+    private static java.io.PrintWriter log;
+    private static int polls;
+    private static void log(String line) {
+        try {
+            if (log == null) {
+                if (McrtxRuntimeConfig.getEnvironmentValue("MCRTX_NATIVE_LOG").isEmpty()) return;
+                log = new java.io.PrintWriter(new java.io.FileWriter("mcrtx-vr.log"), true);
+            }
+            log.println(line);
+        } catch (java.io.IOException ignored) { }
+    }
+
     public static void poll() {
         input = DirectBridge.vrInput();
+        if (polls++ % 180 == 0)
+            log("poll " + polls + ": input " + (input == null ? "none (bridge running " + DirectBridge.isRunning() + ")"
+                : "move " + input[4] + "," + input[5] + " aim " + (input[1] != 0) + " " + input[2] + "," + input[3]
+                  + " buttons " + (int) input[12]) + " game " + (game != null) + " screen "
+                + (game != null && game.r != null ? game.r.getClass().getName() : "none")
+                + " player " + (game != null && game.h != null) + " W " + keys[KEY_W]);
         if (input == null) {
             if (wasActive) releaseAll();
             wasActive = false;

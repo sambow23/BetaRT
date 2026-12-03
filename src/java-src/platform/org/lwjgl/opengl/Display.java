@@ -43,6 +43,7 @@ public final class Display {
             else if(type==3)Keyboard.text(data[at+1]);
             else Mouse.event(type,data[at+1],data[at+2]!=0,Float.intBitsToFloat(data[at+4]),Float.intBitsToFloat(data[at+5]),Float.intBitsToFloat(data[at+6]),Float.intBitsToFloat(data[at+7]));
         }
+        mcrtx.bridge.VrController.poll(); // VR: the controllers' buttons, after the window's.
     }
     public static void update(){DirectRenderer.present();poll();}
 
