@@ -3,6 +3,8 @@ option(MCRTX_TERRAIN_SYNCHRONOUS "Build terrain on the submitting worker for com
 option(MCRTX_ENABLE_TRACY "Enable optional native Tracy profiling" OFF)
 set(MCRTX_TRACY_PORT "8087" CACHE STRING "Tracy TCP port")
 find_package(Threads REQUIRED)
+# One C runtime for the libraries and their tests.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 add_library(mcrtx_terrain STATIC
   src/chunks/terrain_pipeline.cpp
@@ -50,12 +52,23 @@ if(MCRTX_BUILD_JNI)
       int main() { return sizeof(remixapi_${feature}StatisticsEXT) + sizeof(PFN_remixapi_Get${feature}StatisticsEXT); }"
       MCRTX_HAS_${feature_upper}_STATISTICS)
   endforeach()
-  check_cxx_source_compiles("#include <remix/remix_c.h>
-    int main() { return sizeof(remixapi_RetainedInstanceUpdate) + sizeof(PFN_remixapi_DrawRetainedInstances); }"
+  # OpenRemix scene instances (once "retained instances").
+  check_cxx_source_compiles("#include <remix/remix_native_ext.h>
+    int main() { return sizeof(remixapi_SceneInstanceChangeEXT) + sizeof(PFN_remixapi_DrawSceneInstancesEXT); }"
     MCRTX_HAS_RETAINED_INSTANCES)
   check_cxx_source_compiles("#include <remix/remix_native_ext.h>
     int main() { return sizeof(remixapi_CameraMediumEXT); }"
     MCRTX_HAS_CAMERA_MEDIUM)
+  check_cxx_source_compiles("#include <remix/remix_native_ext.h>
+    int main() { return sizeof(remixapi_TextureInfoDynamicEXT) + sizeof(PFN_remixapi_UpdateTextureEXT) + sizeof(PFN_remixapi_UpdateUITextureRegionEXT); }"
+    MCRTX_HAS_DYNAMIC_TEXTURES)
+  check_cxx_source_compiles("#include <remix/remix_native_ext.h>
+    int main() { return sizeof(remixapi_InstanceInfoSpriteEXT) + sizeof(PFN_remixapi_SpriteLitSupportedEXT) + REMIXAPI_SPRITE_LIT_EXT; }"
+    MCRTX_HAS_SPRITES)
+  check_cxx_source_compiles("#include <remix/remix_c.h>
+    #include <remix/remix_sky_ext.h>
+    int main() { return sizeof(remixapi_SkyTimeEXT) + sizeof(PFN_remixapi_GetSkyStateEXT); }"
+    MCRTX_HAS_SKY)
   unset(CMAKE_REQUIRED_INCLUDES)
   add_library(mcrtx_jni SHARED
     src/direct/submission.cpp src/direct/protocol.cpp src/direct/runtime.cpp src/direct/thread_affinity.cpp
@@ -69,7 +82,10 @@ if(MCRTX_BUILD_JNI)
     MCRTX_HAS_LIGHTING_STATISTICS=$<BOOL:${MCRTX_HAS_LIGHTING_STATISTICS}>
     MCRTX_HAS_SAMPLING_STATISTICS=$<BOOL:${MCRTX_HAS_SAMPLING_STATISTICS}>
     MCRTX_HAS_RETAINED_INSTANCES=$<BOOL:${MCRTX_HAS_RETAINED_INSTANCES}>
-    MCRTX_HAS_CAMERA_MEDIUM=$<BOOL:${MCRTX_HAS_CAMERA_MEDIUM}>)
+    MCRTX_HAS_CAMERA_MEDIUM=$<BOOL:${MCRTX_HAS_CAMERA_MEDIUM}>
+    MCRTX_HAS_DYNAMIC_TEXTURES=$<BOOL:${MCRTX_HAS_DYNAMIC_TEXTURES}>
+    MCRTX_HAS_SPRITES=$<BOOL:${MCRTX_HAS_SPRITES}>
+    MCRTX_HAS_SKY=$<BOOL:${MCRTX_HAS_SKY}>)
   target_link_libraries(mcrtx_jni PRIVATE mcrtx_terrain)
   set_target_properties(mcrtx_jni PROPERTIES OUTPUT_NAME mcrtx_jni)
   install(TARGETS mcrtx_jni RUNTIME DESTINATION . LIBRARY DESTINATION .)
@@ -83,7 +99,6 @@ foreach(target mcrtx_terrain mcrtx_jni)
     endif()
     if(MSVC)
       target_compile_options(${target} PRIVATE /W4 /EHsc)
-      set_property(TARGET ${target} PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     else()
       target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
     endif()

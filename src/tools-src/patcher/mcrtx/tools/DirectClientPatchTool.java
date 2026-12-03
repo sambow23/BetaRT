@@ -124,6 +124,10 @@ public final class DirectClientPatchTool implements Opcodes {
                 method.instructions.insert(new MethodInsnNode(INVOKESTATIC,R,"beginRasterEffect","()V",false));
                 InsnList end=new InsnList();end.add(new MethodInsnNode(INVOKESTATIC,R,"endRasterEffect","()V",false));beforeReturns(method,end);
             }
+            if(node.name.equals("ra")&&signature.equals("a(F)V")){
+                method.instructions.insert(new MethodInsnNode(INVOKESTATIC,R,"beginViewModel","()V",false));
+                InsnList end=new InsnList();end.add(new MethodInsnNode(INVOKESTATIC,R,"endViewModel","()V",false));beforeReturns(method,end);
+            }
             for(AbstractInsnNode instruction:method.instructions.toArray()) {
                 if(!(instruction instanceof MethodInsnNode))continue;
                 MethodInsnNode call=(MethodInsnNode)instruction;

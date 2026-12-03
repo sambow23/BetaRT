@@ -26,6 +26,24 @@ template<class T> T function(remixapi_HMODULE library, const char *name, bool re
   if (!result && required) throw std::runtime_error(std::string("Missing native extension: ") + name);
   return result;
 }
+#if defined(_WIN32)
+// OpenRemix's Windows StartupInfo takes a host window or none: its own is
+// "Remix Shell" at 1280x720. Name and size the one this thread just made.
+void adoptWindow(unsigned width, unsigned height) {
+  struct Request { unsigned width, height; } request{width, height};
+  EnumThreadWindows(GetCurrentThreadId(), [](HWND window, LPARAM parameter) -> BOOL {
+    if (GetWindow(window, GW_OWNER) || !IsWindowVisible(window)) return TRUE;
+    const auto &request = *reinterpret_cast<const Request *>(parameter);
+    SetWindowTextW(window, L"BetaRT");
+    RECT frame = {0, 0, LONG(request.width), LONG(request.height)};
+    if (AdjustWindowRectEx(&frame, DWORD(GetWindowLongPtrW(window, GWL_STYLE)), FALSE,
+                           DWORD(GetWindowLongPtrW(window, GWL_EXSTYLE))))
+      SetWindowPos(window, nullptr, 0, 0, frame.right - frame.left, frame.bottom - frame.top,
+                   SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    return FALSE;
+  }, reinterpret_cast<LPARAM>(&request));
+}
+#endif
 std::filesystem::path texturePath(std::uint64_t texture) {
   std::ostringstream stream;
   stream << "0x" << std::hex << texture;
@@ -36,8 +54,13 @@ std::filesystem::path texturePath(std::uint64_t texture) {
 // index and, behind the surface, its colour to the power of the depth over the
 // measurement distance.
 constexpr std::uint64_t kWaterMaterialId = 1 + 2;
-constexpr remixapi_Float3D kWaterTransmittance = {0.74f, 0.9f, 1.0f};
-constexpr float kWaterMeasurementDistance = 1.5f, kWaterRefractiveIndex = 1.333f;
+// The colour is what the measurement distance of water leaves of white light,
+// and OpenRemix lights the rest as a surface of that colour (pathtrace.comp
+// thickSheet): it is also the colour of deep water in the sun, so a pale one
+// is white water. A dark blue over a long distance: a pool is clear, a lake's
+// bed is blue and the sea is the colour.
+constexpr remixapi_Float3D kWaterTransmittance = {0.02f, 0.08f, 0.22f};
+constexpr float kWaterMeasurementDistance = 10.f, kWaterRefractiveIndex = 1.333f;
 // Under water the view fogs as vanilla's does (exponential, density 0.1 per
 // block, dark blue): the surface's clear colour keeps blue whole and would
 // barely haze. Luminance passing falls to about 28% over 10 blocks, red and
@@ -73,6 +96,9 @@ bool Runtime::start(const std::filesystem::path &library, unsigned width, unsign
   m_retainedOrigin = {};
   m_observedPresentations = 0;
   m_asyncPresentation = false;
+  m_fireSections = 0;
+  m_lastFog = {};
+  m_skyPreset = nullptr;
   {
     std::lock_guard lock(m_mutex);
     m_error.clear();
@@ -124,7 +150,7 @@ std::array<std::uint64_t, 4> Runtime::counts() const {
 bool Runtime::control(unsigned operation, int value, float x, float y, std::string text) {
   std::lock_guard lock(m_mutex);
   if (!m_running || m_controls.size() >= 1024 || !std::isfinite(x) || !std::isfinite(y)) return false;
-  if (operation < 1 || operation > 7) return false;
+  if (operation < 1 || operation > 10) return false;
   m_controls.push_back([this, operation, value, x, y, text = std::move(text)] {
     switch (operation) {
     case 1: m_grabRequested = value != 0; break;
@@ -135,6 +161,42 @@ bool Runtime::control(unsigned operation, int value, float x, float y, std::stri
     case 5: check(m_api.SetCursorPosition(x, y)); break;
     case 6: check(m_api.RequestPresentedScreenshot(text.c_str())); break;
     case 7: check(m_api.SetConfigVariable("rtx.native.vsync", value ? "True" : "False")); break;
+    case 8: {
+      // The settings menu's water body: "r,g,b,distance,index".
+      float v[5];
+      if (std::sscanf(text.c_str(), "%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4]) != 5 ||
+          !std::all_of(v, v + 5, [](float f) { return std::isfinite(f) && f > 0; }) ||
+          !std::all_of(v, v + 3, [](float f) { return f <= 1; }) || v[4] < 1 || v[4] > 4)
+        break;
+      m_waterColor = {v[0], v[1], v[2]};
+      m_waterDistance = v[3];
+      m_waterIndex = v[4];
+      if (m_materials.count(kWaterMaterialId)) material(kWaterMaterialId);
+      break;
+    }
+    case 9: {
+      // The settings menu's OpenRemix setting: "key=value". One this runtime
+      // lacks or refuses is reported, never fatal.
+      const auto split = text.find('=');
+      if (split == std::string::npos || split == 0) break;
+      const auto key = text.substr(0, split), setting = text.substr(split + 1);
+      const auto result = m_api.SetConfigVariable(key.c_str(), setting.c_str());
+      if (result != REMIXAPI_ERROR_CODE_SUCCESS)
+        std::fprintf(stderr, "[mcrtx] setting %s=%s refused by this runtime (%u)\n", key.c_str(), setting.c_str(), unsigned(result));
+      break;
+    }
+    case 10: {
+      // A player's held torch light (value: the entity): "x,y,z,r,g,b" about
+      // the floating origin, or no text when it is put away. It is the next
+      // frame's: applied when that frame is taken.
+      std::array<float, 6> v {};
+      const bool lit = std::sscanf(text.c_str(), "%f,%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6 &&
+          std::all_of(v.begin(), v.end(), [](float f) { return std::isfinite(f); }) &&
+          std::all_of(v.begin() + 3, v.end(), [](float f) { return f >= 0; });
+      m_heldLightChanges[value] = {lit, v};
+      m_quietControl = true;
+      break;
+    }
     }
   });
   return true;
@@ -148,7 +210,8 @@ std::vector<std::uint32_t> Runtime::poll(unsigned maxEvents) {
   values[2] = m_metrics.drawableWidth; values[3] = m_metrics.drawableHeight;
   values[4] = m_window.focused; values[5] = m_window.closeRequested || (!m_running && m_ready);
   values[6] = m_window.minimized;
-  values[7] = m_window.guiWantsKeyboard | (m_window.guiWantsMouse << 1) | (unsigned(m_debugVisible) << 2);
+  values[7] = m_window.guiWantsKeyboard | (m_window.guiWantsMouse << 1) | (unsigned(m_debugVisible) << 2) |
+              (unsigned(m_fireSections.load() > 0) << 3) | (unsigned(m_numos.load()) << 4);
   values[8] = static_cast<std::uint32_t>(count);
   for (std::size_t i = 0; i < count; ++i) {
     std::memcpy(values.data() + 9 + i * 8, &m_input.front(), 32);
@@ -240,12 +303,32 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
     m_sharcStats = function<PFN_remixapi_GetSharcStatisticsEXT>(m_library, "remixapi_GetSharcStatisticsEXT", false);
 #endif
     m_backendCaps = function<PFN_remixapi_GetBackendCapabilitiesEXT>(m_library, "remixapi_GetBackendCapabilitiesEXT", false);
+#if MCRTX_HAS_DYNAMIC_TEXTURES
+    m_updateTexture = function<PFN_remixapi_UpdateTextureEXT>(m_library, "remixapi_UpdateTextureEXT", false);
+    m_updateUiTexture = function<PFN_remixapi_UpdateUITextureRegionEXT>(m_library, "remixapi_UpdateUITextureRegionEXT", false);
+    if (detail::readEnvironmentVariable("MCRTX_DYNAMIC_TEXTURES") == "0") m_updateTexture = nullptr;
+#endif
+    {
+      // Rain and snow are lit by the scene and fade into what they meet. The
+      // same for particles is opt-in: it blends them, and darkens flames and
+      // other particles vanilla draws at full brightness.
+      const auto weather = detail::readEnvironmentVariable("MCRTX_PT_LIT_WEATHER");
+      m_weatherSprites = weather.empty() || detail::isTruthyEnvValue(weather.c_str());
+      m_particleSprites = detail::isTruthyEnvValue(detail::readEnvironmentVariable("MCRTX_PT_LIT_PARTICLES").c_str());
+      m_spriteLit = false;
+#if MCRTX_HAS_SPRITES
+      const auto lit = function<PFN_remixapi_SpriteLitSupportedEXT>(m_library, "remixapi_SpriteLitSupportedEXT", false);
+      m_spriteLit = lit && lit() == REMIXAPI_ERROR_CODE_SUCCESS;
+#else
+      m_weatherSprites = m_particleSprites = false;
+#endif
+    }
 #if MCRTX_HAS_RETAINED_INSTANCES
-    m_createRetained = function<PFN_remixapi_CreateRetainedInstance>(m_library, "remixapi_CreateRetainedInstance", false);
-    m_updateRetained = function<PFN_remixapi_UpdateRetainedInstance>(m_library, "remixapi_UpdateRetainedInstance", false);
-    m_updateRetainedMany = function<PFN_remixapi_UpdateRetainedInstances>(m_library, "remixapi_UpdateRetainedInstances", false);
-    m_destroyRetained = function<PFN_remixapi_DestroyRetainedInstances>(m_library, "remixapi_DestroyRetainedInstances", false);
-    m_drawRetained = function<PFN_remixapi_DrawRetainedInstances>(m_library, "remixapi_DrawRetainedInstances", false);
+    m_createRetained = function<PFN_remixapi_AddSceneInstancesEXT>(m_library, "remixapi_AddSceneInstancesEXT", false);
+    m_updateRetained = function<PFN_remixapi_SetSceneInstanceEXT>(m_library, "remixapi_SetSceneInstanceEXT", false);
+    m_updateRetainedMany = function<PFN_remixapi_ChangeSceneInstancesEXT>(m_library, "remixapi_ChangeSceneInstancesEXT", false);
+    m_destroyRetained = function<PFN_remixapi_RemoveSceneInstancesEXT>(m_library, "remixapi_RemoveSceneInstancesEXT", false);
+    m_drawRetained = function<PFN_remixapi_DrawSceneInstancesEXT>(m_library, "remixapi_DrawSceneInstancesEXT", false);
     // Chunks are registered once and replayed by the runtime; MCRTX_RETAINED_TERRAIN=0 keeps per-frame draws.
     const auto retained = detail::readEnvironmentVariable("MCRTX_RETAINED_TERRAIN");
     m_useRetained = m_createRetained && m_updateRetained && m_updateRetainedMany && m_destroyRetained && m_drawRetained &&
@@ -260,10 +343,11 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
     startup.windowTitle = "BetaRT";
     startup.windowWidth = width;
     startup.windowHeight = height;
-#else
-    (void)width; (void)height;
 #endif
     check(m_api.Startup(&startup));
+#if defined(_WIN32)
+    adoptWindow(width, height);
+#endif
     const auto translucentWater = detail::readEnvironmentVariable("MCRTX_WATER_TRANSLUCENT");
     m_translucentWater = translucentWater.empty() || detail::isTruthyEnvValue(translucentWater.c_str());
     m_underwaterColor = kUnderwaterTransmittance;
@@ -278,6 +362,10 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
       const float d = distance.empty() ? 0 : std::strtof(distance.c_str(), nullptr);
       if (d > 0 && std::isfinite(d)) m_underwaterDistance = d;
     }
+    // The client's settings menu sets these once it has started (control 8).
+    m_waterColor = kWaterTransmittance;
+    m_waterDistance = kWaterMeasurementDistance;
+    m_waterIndex = kWaterRefractiveIndex;
     const auto vsync = detail::readEnvironmentVariable("MCRTX_VSYNC");
     if (!vsync.empty()) check(m_api.SetConfigVariable("rtx.native.vsync", detail::isTruthyEnvValue(vsync.c_str()) ? "True" : "False"));
     const auto backend = detail::readEnvironmentVariable("MCRTX_RENDER_BACKEND");
@@ -289,12 +377,10 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
     for (const auto &[environment, setting] : {std::pair{"MCRTX_PT_SAMPLES", "samples"},
         {"MCRTX_PT_UPSCALER", "upscaler"}, {"MCRTX_PT_DLSS_QUALITY", "dlssQuality"},
         {"MCRTX_PT_DLSS_RR", "dlssRayReconstruction"},
-        {"MCRTX_PT_TORCH_SAMPLER", "torchSampler"}, {"MCRTX_PT_RTXDI_PROPOSAL", "rtxdiProposal"},
-        {"MCRTX_PT_RTXDI_CANDIDATES", "rtxdiCandidates"},
-        {"MCRTX_PT_RTXDI_SECONDARY_CANDIDATES", "rtxdiSecondaryCandidates"},
-        {"MCRTX_PT_RTXDI_TEMPORAL_REUSE", "rtxdiTemporalReuse"},
-        {"MCRTX_PT_RTXDI_SPATIAL_SAMPLES", "rtxdiSpatialSamples"},
-        {"MCRTX_PT_RTXDI_HISTORY_LENGTH", "rtxdiHistoryLength"},
+        {"MCRTX_PT_RESTIR_CANDIDATES", "restirCandidates"},
+        {"MCRTX_PT_RESTIR_SPATIAL_SAMPLES", "restirSpatialSamples"},
+        {"MCRTX_PT_RESTIR_TEMPORAL_HISTORY", "restirTemporalHistory"},
+        {"MCRTX_PT_OPACITY_MICROMAPS", "opacityMicromaps"},
         {"MCRTX_PT_LOCAL_LIGHTS", "localLights"}, {"MCRTX_PT_LOCAL_SAMPLES", "localSamples"},
         {"MCRTX_PT_LOCAL_DIRECT_CLAMP", "localDirectClamp"},
         {"MCRTX_PT_INDIRECT_CLAMP", "indirectClamp"},
@@ -306,30 +392,110 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
         {"MCRTX_PT_SHADOW_DEBUG", "shadowDebug"}, {"MCRTX_PT_BOUNCES", "bounces"}, {"MCRTX_PT_ACCUMULATE", "accumulate"},
         {"MCRTX_PT_RUSSIAN_ROULETTE", "russianRoulette"},
         {"MCRTX_PT_ROULETTE_MIN_BOUNCES", "rouletteMinBounces"},
-        {"MCRTX_PT_FORCE_REBUILD", "forceRebuild"}, {"MCRTX_PT_DENOISER", "denoiser"}, {"MCRTX_PT_TAA", "taa"}, {"MCRTX_PT_RTXDI", "rtxdi"}, {"MCRTX_PT_SHARC", "sharc"},
-        {"MCRTX_PT_EMISSIVE_SAMPLER", "emissiveSampler"}, {"MCRTX_PT_EMISSIVE_DOWNSCALE", "emissiveDownscale"},
+        {"MCRTX_PT_FORCE_REBUILD", "forceRebuild"}, {"MCRTX_PT_DENOISER", "denoiser"}, {"MCRTX_PT_TAA", "taa"}, {"MCRTX_PT_SHARC", "sharc"},
         {"MCRTX_PT_SHARC_DOWNSCALE", "sharcDownscale"}, {"MCRTX_PT_SHARC_SCALE", "sharcSceneScale"},
         {"MCRTX_PT_SHARC_CAPACITY_LOG2", "sharcCapacityLog2"}, {"MCRTX_PT_SHARC_DEBUG", "sharcDebug"},
-        {"MCRTX_PT_LIGHT_CANDIDATES", "lightCandidates"}, {"MCRTX_PT_INDIRECT_SAMPLING", "indirectSampling"}, {"MCRTX_PT_SKY", "sky"}}) {
+        {"MCRTX_PT_SKY", "sky"}}) {
       auto value = detail::readEnvironmentVariable(environment);
-      // An explicit backend wins even if the legacy alias is also supplied.
-      if (std::strcmp(environment, "MCRTX_PT_RTXDI") == 0 &&
-          !detail::readEnvironmentVariable("MCRTX_PT_TORCH_SAMPLER").empty()) continue;
-      if (!value.empty()) check(m_api.SetConfigVariable((std::string("rtx.native.pathtrace.") + setting).c_str(), value.c_str()));
+      if (value.empty()) continue;
+      // A setting this runtime has renamed or dropped, or a value it refuses,
+      // is reported and skipped: it must not stop the renderer starting.
+      const auto key = std::string("rtx.native.pathtrace.") + setting;
+      const auto result = m_api.SetConfigVariable(key.c_str(), value.c_str());
+      if (result != REMIXAPI_ERROR_CODE_SUCCESS)
+        std::fprintf(stderr, "[mcrtx] %s=%s ignored: %s=%s refused by this runtime (%u)\n",
+                     environment, value.c_str(), key.c_str(), value.c_str(), unsigned(result));
     }
-    // Runtime features BetaRT enables by default; =0 disables one. They apply at
-    // every launch, over the loaded OpenRemix profile (the API cannot read it).
-    // Runtimes without a setting keep their own default.
+    // Runtime features BetaRT enables by default. Unset, each is the host's
+    // default (SetConfigDefaultEXT): a value the user saved in the runtime
+    // menu's profile stays. Set (0 or 1), it applies at every launch over the
+    // profile, as it does on a runtime without host defaults. Runtimes without
+    // a setting keep their own default.
+    const auto configDefault = function<PFN_remixapi_SetConfigDefaultEXT>(m_library, "remixapi_SetConfigDefaultEXT", false);
     for (const auto &[environment, key] : {std::pair{"MCRTX_ASYNC_PRESENT", "rtx.native.asyncPresent"},
         {"MCRTX_PERSISTENT_STATIC", "rtx.native.scene.persistentStatic"},
         {"MCRTX_PT_SHADOW_EARLY_OUT", "rtx.native.pathtrace.shadowEarlyOut"},
-        {"MCRTX_PT_HARDWARE_FACE_CULLING", "rtx.native.pathtrace.hardwareFaceCulling"}}) {
+        {"MCRTX_PT_HARDWARE_FACE_CULLING", "rtx.native.pathtrace.hardwareFaceCulling"},
+        // Torches as a game's point lights: no hard disc where one meets its wall.
+        {"MCRTX_PT_SOFT_SPHERE_LIGHTS", "rtx.native.pathtrace.softSphereLights"}}) {
       const auto value = detail::readEnvironmentVariable(environment);
       const bool enabled = value.empty() || detail::isTruthyEnvValue(value.c_str());
-      const auto result = m_api.SetConfigVariable(key, enabled ? "1" : "0");
+      const auto result = value.empty() && configDefault ? configDefault(key, "1")
+                                                         : m_api.SetConfigVariable(key, enabled ? "1" : "0");
       if (result != REMIXAPI_ERROR_CODE_SUCCESS)
         std::fprintf(stderr, "[mcrtx] %s unavailable in this runtime (%u)\n", key, unsigned(result));
     }
+    {
+      // Vanilla's fog. MCRTX_FOG: vanilla (the default: the game's own fog as a
+      // raster game draws it, clear near, opaque at the view distance, the sky
+      // untouched), glow (the same with the glow of lights, sun and sky in
+      // it), volumetric (a traced medium) or off. Unset, the settings are the
+      // host's defaults and a saved profile's stay; set, they apply over it.
+      const auto fog = detail::readEnvironmentVariable("MCRTX_FOG");
+      const bool glow = detail::equalsIgnoreCase(fog, "glow"), traced = detail::equalsIgnoreCase(fog, "volumetric");
+      m_fog = fog.empty() || glow || traced || detail::equalsIgnoreCase(fog, "vanilla");
+      if (m_fog) {
+        const auto apply = [&](const char *key, const char *value) {
+          const auto result = fog.empty() && configDefault ? configDefault(key, value) : m_api.SetConfigVariable(key, value);
+          if (result != REMIXAPI_ERROR_CODE_SUCCESS)
+            std::fprintf(stderr, "[mcrtx] %s unavailable in this runtime (%u)\n", key, unsigned(result));
+        };
+        apply("rtx.native.pathtrace.volumetrics", "1");
+        apply("rtx.native.pathtrace.volumetricOverride", "0");
+        apply("rtx.native.pathtrace.volumetricRaster", traced ? "0" : "1");
+        if (!traced)
+          for (const char *key : {"rtx.native.pathtrace.volumetricRasterGlowLights", "rtx.native.pathtrace.volumetricRasterGlowEmissive",
+                                  "rtx.native.pathtrace.volumetricRasterGlowSun", "rtx.native.pathtrace.volumetricRasterGlowSky"})
+            apply(key, glow ? "1" : "0");
+        const auto brightness = detail::readEnvironmentVariable("MCRTX_FOG_BRIGHTNESS");
+        if (!brightness.empty()) {
+          const auto result = m_api.SetConfigVariable("rtx.native.pathtrace.volumetricRasterBrightness", brightness.c_str());
+          if (result != REMIXAPI_ERROR_CODE_SUCCESS) std::fprintf(stderr, "[mcrtx] MCRTX_FOG_BRIGHTNESS refused (%u)\n", unsigned(result));
+        }
+      }
+      std::fprintf(stderr, "[mcrtx] fog: %s\n", !m_fog ? "off" : traced ? "volumetric" : glow ? "vanilla with glow" : "vanilla");
+    }
+    m_numos = false;
+    m_skyBuilt = false;
+#if MCRTX_HAS_SKY
+    {
+      // MCRTX_SKY=numos: OpenRemix's physical sky and clouds in place of the
+      // game's, at the game's time and weather. vanilla turns it off over a
+      // saved profile; unset leaves the profile's choice (the menu's Sky tab),
+      // which skyUpdate follows.
+      m_skyTime = function<PFN_remixapi_SetSkyTimeEXT>(m_library, "remixapi_SetSkyTimeEXT", false);
+      m_skyWeather = function<PFN_remixapi_SetSkyWeatherPresetEXT>(m_library, "remixapi_SetSkyWeatherPresetEXT", false);
+      m_skyState = function<PFN_remixapi_GetSkyStateEXT>(m_library, "remixapi_GetSkyStateEXT", false);
+      remixapi_SkyStateEXT built {};
+      built.structSize = sizeof(built); built.version = 1;
+      m_skyBuilt = m_skyTime && m_skyWeather && m_skyState && m_skyState(&built) == REMIXAPI_ERROR_CODE_SUCCESS && (built.flags & 1);
+      // A block is a metre, and the world ends a few hundred of them away:
+      // NUMOS's air at that scale leaves the horizon bare. A tenth of the scale
+      // (MCRTX_SKY_HAZE_SCALE; the Sky tab's Haze world scale) hazes it.
+      if (m_skyBuilt) {
+        const auto haze = detail::readEnvironmentVariable("MCRTX_SKY_HAZE_SCALE");
+        const auto result = haze.empty() && configDefault ? configDefault("rtx.atmosphere.hazeWorldScale", "0.1")
+                                                          : m_api.SetConfigVariable("rtx.atmosphere.hazeWorldScale", haze.empty() ? "0.1" : haze.c_str());
+        if (result != REMIXAPI_ERROR_CODE_SUCCESS)
+          std::fprintf(stderr, "[mcrtx] sky haze scale refused by this runtime (%u)\n", unsigned(result));
+      }
+      const auto sky = detail::readEnvironmentVariable("MCRTX_SKY");
+      if (detail::equalsIgnoreCase(sky, "numos")) {
+        const bool enabled = m_skyBuilt && m_api.SetConfigVariable("rtx.native.sky.enabled", "1") == REMIXAPI_ERROR_CODE_SUCCESS;
+        if (enabled) {
+          for (const auto &[environment, key] : {std::pair{"MCRTX_SKY_NORTH", "rtx.atmosphere.northOffsetDegrees"},
+                                                 {"MCRTX_SKY_RADIANCE", "rtx.native.sky.radianceScale"}}) {
+            const auto value = detail::readEnvironmentVariable(environment);
+            if (!value.empty() && m_api.SetConfigVariable(key, value.c_str()) != REMIXAPI_ERROR_CODE_SUCCESS)
+              std::fprintf(stderr, "[mcrtx] %s refused by this runtime\n", environment);
+          }
+        }
+        std::fprintf(stderr, "[mcrtx] sky: %s\n", enabled ? "NUMOS" : "NUMOS unavailable in this runtime; the game's sky");
+      } else if (detail::equalsIgnoreCase(sky, "vanilla")) {
+        m_api.SetConfigVariable("rtx.native.sky.enabled", "0");
+      }
+    }
+#endif
     remixapi_LightInfoDistantEXT distant = {};
     distant.sType = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISTANT_EXT;
     distant.angularDiameterDegrees = .533f;
@@ -367,9 +533,11 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
         controls.swap(m_controls);
         state = m_window;
       }
-      redraw |= !controls.empty();
       for (auto &command : controls) {
         // An unavailable optional control (e.g. screenshot format) does not stop gameplay.
+        // A held light's is drawn with its frame, not on its own.
+        m_quietControl = false;
+        const struct Redraw { bool &redraw; const bool &quiet; ~Redraw() { redraw |= !quiet; } } drawn {redraw, m_quietControl};
         try { command(); } catch (const std::exception &error) {
           std::fprintf(stderr, "Optional Remix control failed: %s\n", error.what());
         }
@@ -379,6 +547,19 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
         for (const auto &resources : next.resources) { resourcePacket(resources); m_uploadBytes += resources.size(); }
         m_lastFrame = std::move(next.frame);
         m_pendingSequence = next.sequence;
+        for (const auto &[entity, change] : m_heldLightChanges) {
+          const auto &[lit, v] = change;
+          if (lit && (m_heldLights.count(entity) || m_heldLights.size() < 64)) {
+            auto &light = m_heldLights[entity];
+            light.position = {v[0], v[1], v[2]};
+            light.radiance = {v[3], v[4], v[5]};
+            light.seen = false;
+          } else if (const auto found = m_heldLights.find(entity); found != m_heldLights.end()) {
+            if (found->second.handle) m_droppedHeldLights.push_back(found->second.handle);
+            m_heldLights.erase(found);
+          }
+        }
+        m_heldLightChanges.clear();
       }
       const bool terrainChanged = terrainPublish();
       const auto now = std::chrono::steady_clock::now();
@@ -405,8 +586,7 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
 #endif
       const bool temporal = denoising.redrawRequested != 0 || lightingRedraw;
       if (state.minimized || !state.drawableWidth || !state.drawableHeight) continue;
-      if (m_lastFrame && (m_pendingSequence != m_lastSequence || terrainChanged || redraw || accumulation || tracing.redrawRequested || temporal)) {
-        MCRTX_PERF_CPU_SCOPE(perf::Side::Native, "direct.frame");
+      if (m_lastFrame && (m_pendingSequence != m_lastSequence || terrainChanged || redraw || accumulation || tracing.redrawRequested || temporal)) {        MCRTX_PERF_CPU_SCOPE(perf::Side::Native, "direct.frame");
         framePacket(*m_lastFrame);
         drawTerrain();
         check(m_api.DrawLightInstance(m_daylight));
@@ -552,8 +732,13 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
   m_library = nullptr;
   m_api = {};
   m_materials.clear();
+  m_dynamicTextures.clear();
   m_chunks.clear();
+  m_fireSections = 0;
   m_torchLights.clear();
+  m_heldLights.clear();
+  m_heldLightChanges.clear();
+  m_droppedHeldLights.clear();
   m_lastFrame.reset();
   {
     std::lock_guard lock(m_mutex);
@@ -608,14 +793,67 @@ void Runtime::material(std::uint64_t id) {
   remixapi_MaterialInfoTranslucentEXT translucent = {};
   if (id == kWaterMaterialId && m_translucentWater) {
     translucent.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TRANSLUCENT_EXT;
-    translucent.refractiveIndex = kWaterRefractiveIndex;
-    translucent.transmittanceColor = kWaterTransmittance;
-    translucent.transmittanceMeasurementDistance = kWaterMeasurementDistance;
+    translucent.refractiveIndex = m_waterIndex;
+    translucent.transmittanceColor = m_waterColor;
+    translucent.transmittanceMeasurementDistance = m_waterDistance;
     info.pNext = &translucent;
     info.albedoTexture = nullptr;
   }
   remixapi_MaterialHandle result;
   check(m_api.CreateMaterial(&info, &result));
+}
+
+void Runtime::createTexture(std::uint64_t id, const remixapi_TextureInfo &source, bool dynamic) {
+  auto info = source;
+  bool inPlace = false;
+#if MCRTX_HAS_DYNAMIC_TEXTURES
+  remixapi_TextureInfoDynamicEXT dynamicInfo = {};
+  dynamicInfo.sType = REMIXAPI_STRUCT_TYPE_TEXTURE_DYNAMIC_EXT;
+  dynamicInfo.dynamic = 1;
+  if (dynamic && m_updateTexture) { info.pNext = &dynamicInfo; inPlace = true; }
+#endif
+  if (dynamic) m_dynamicTextures[id] = {info.width, info.height, info.format, inPlace};
+  else m_dynamicTextures.erase(id);
+  remixapi_TextureHandle result;
+  check(m_api.CreateTexture(&info, &result));
+  check(m_api.RegisterUITexture(id, info.width, info.height, info.format, info.data, info.dataSize));
+  // A texture under a hash again is a new one: its materials name it afresh.
+  const auto path = texturePath(id);
+  for (const auto &[materialId, material_] : m_materials) {
+    if (material_.texture == id || material_.emissionTexture == id || material_.pbr[0] == path) material(materialId);
+  }
+}
+
+void Runtime::skyUpdate(float angle, float rain, float thunder) {
+#if MCRTX_HAS_SKY
+  if (!m_skyBuilt) return;
+  // Whether it rendered last frame: on from MCRTX_SKY or the runtime menu.
+  remixapi_SkyStateEXT state {};
+  state.structSize = sizeof(state); state.version = 1;
+  const bool active = m_skyState(&state) == REMIXAPI_ERROR_CODE_SUCCESS && (state.flags & 2);
+  if (active != m_numos.load()) {
+    m_numos = active;
+    m_skyPreset = nullptr;
+    if (active) {
+      // The sun overhead at noon, as Minecraft's; +Y up.
+      m_api.SetConfigVariable("rtx.atmosphere.latitudeDegrees", "0");
+      m_api.SetConfigVariable("rtx.native.pathtrace.volumetricUpAxis", "1");
+    }
+  }
+  if (!active) return;
+  // Minecraft's celestial angle is 0 at noon; the sky's clock is stopped at it.
+  remixapi_SkyTimeEXT time {};
+  time.structSize = sizeof(time); time.version = 1;
+  time.timeOfDayHours = std::fmod(angle * 24.f + 12.f, 24.f);
+  m_skyTime(&time);
+  const char *preset = thunder > .2f ? "Storm" : rain > .2f ? "Overcast" : "PartlyCloudy";
+  if (preset != m_skyPreset) {
+    m_skyWeather(preset, m_skyPreset ? 5.f : 0.f, rain);
+    m_skyPreset = preset;
+  }
+#else
+  (void)angle; (void)rain; (void)thunder;
+#endif
 }
 
 void Runtime::resourcePacket(const Bytes &bytes) {
@@ -630,23 +868,47 @@ void Runtime::resourcePacket(const Bytes &bytes) {
     const auto id = data.read<std::uint64_t>();
     switch (op) {
     case Op::Texture:
-    case Op::LinearTexture: {
+    case Op::LinearTexture:
+    case Op::DynamicTexture: {
       remixapi_TextureInfo info = {};
       info.sType = REMIXAPI_STRUCT_TYPE_TEXTURE_INFO;
       info.hash = id;
       info.width = data.read<std::uint32_t>();
       info.height = data.read<std::uint32_t>();
       info.depth = info.mipLevels = 1;
-      info.format = op == Op::LinearTexture ? REMIXAPI_FORMAT_R8G8B8A8_UNORM : REMIXAPI_FORMAT_R8G8B8A8_SRGB;
+      const bool dynamic = op == Op::DynamicTexture;
+      const bool linear = dynamic ? (data.read<std::uint32_t>() & 1) != 0 : op == Op::LinearTexture;
+      info.format = linear ? REMIXAPI_FORMAT_R8G8B8A8_UNORM : REMIXAPI_FORMAT_R8G8B8A8_SRGB;
       info.data = data.data();
       info.dataSize = data.remaining();
-      remixapi_TextureHandle result;
-      check(m_api.CreateTexture(&info, &result));
-      check(m_api.RegisterUITexture(id, info.width, info.height, info.format, info.data, info.dataSize));
-      const auto path = texturePath(id);
-      for (const auto &[materialId, source] : m_materials) {
-        if (source.texture == id || source.emissionTexture == id || source.pbr[0] == path) material(materialId);
+      createTexture(id, info, dynamic);
+      break;
+    }
+    case Op::UpdateTexture: {
+      const auto x = data.read<std::uint32_t>(), y = data.read<std::uint32_t>();
+      const auto width = data.read<std::uint32_t>(), height = data.read<std::uint32_t>();
+      const auto found = m_dynamicTextures.find(id);
+      if (found == m_dynamicTextures.end() || x > found->second.width || y > found->second.height ||
+          width > found->second.width - x || height > found->second.height - y)
+        throw std::invalid_argument("Update of a texture that was not created dynamic");
+      const auto &texture = found->second;
+#if MCRTX_HAS_DYNAMIC_TEXTURES
+      if (texture.dynamic) {
+        check(m_updateTexture(handle<remixapi_TextureHandle>(id), x, y, width, height, texture.format, data.data(), width * 4));
+        if (m_updateUiTexture) check(m_updateUiTexture(id, x, y, width, height, texture.format, data.data(), width * 4));
+        break;
       }
+#endif
+      // A runtime without in-place updates: a whole image replaces the texture.
+      if (x || y || width != texture.width || height != texture.height)
+        throw std::invalid_argument("Partial texture update without runtime support");
+      remixapi_TextureInfo info = {};
+      info.sType = REMIXAPI_STRUCT_TYPE_TEXTURE_INFO;
+      info.hash = id; info.width = width; info.height = height;
+      info.depth = info.mipLevels = 1;
+      info.format = texture.format;
+      info.data = data.data(); info.dataSize = data.remaining();
+      createTexture(id, info, true);
       break;
     }
     case Op::Material: {
@@ -693,6 +955,7 @@ void Runtime::resourcePacket(const Bytes &bytes) {
     case Op::DestroyTexture:
       check(m_api.DestroyTexture(handle<remixapi_TextureHandle>(id)));
       check(m_api.FreeUITexture(id));
+      m_dynamicTextures.erase(id);
       break;
     case Op::DestroyMaterial:
       check(m_api.DestroyMaterial(handle<remixapi_MaterialHandle>(id)));
@@ -759,6 +1022,29 @@ void Runtime::framePacket(const Bytes &bytes) {
     case Op::Medium:
       m_cameraInWater = data.read<std::uint32_t>() != 0;
       break;
+    case Op::Atmosphere: {
+      remixapi_FogInfo fog {};
+      fog.sType = REMIXAPI_STRUCT_TYPE_FOG_INFO;
+      fog.mode = data.read<std::uint32_t>();
+      fog.color = {data.read<float>(), data.read<float>(), data.read<float>()};
+      const float start = data.read<float>();
+      fog.end = data.read<float>(); fog.density = data.read<float>();
+      if (fog.mode == 3) fog.scale = 1 / (fog.end - start);
+      const float angle = data.read<float>(), rain = data.read<float>(), thunder = data.read<float>();
+      // Water has its own medium (CameraMediumEXT): no second fog under it.
+      skyUpdate(angle, rain, thunder);
+      // The NUMOS sky has its own air: the game's fog colour is not its horizon's.
+      if (!m_fog || m_numos.load() || (m_cameraInWater && m_translucentWater)) { fog = {}; fog.sType = REMIXAPI_STRUCT_TYPE_FOG_INFO; }
+      if (m_api.SetFogState && std::memcmp(&fog, &m_lastFog, sizeof(fog)) != 0) {
+        const auto result = m_api.SetFogState(&fog);
+        if (result != REMIXAPI_ERROR_CODE_SUCCESS && m_fog) {
+          std::fprintf(stderr, "[mcrtx] fog refused by this runtime (%u)\n", unsigned(result));
+          m_fog = false;
+        }
+        m_lastFog = fog;
+      }
+      break;
+    }
     case Op::Draw: {
       remixapi_InstanceInfo info = {};
       info.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
@@ -785,6 +1071,23 @@ void Runtime::framePacket(const Bytes &bytes) {
       blend.textureColorArg1Source = blend.textureAlphaArg1Source = 1; // texture
       blend.textureColorArg2Source = blend.textureAlphaArg2Source = vertexColor ? 2 : 3;
       blend.textureColorOperation = blend.textureAlphaOperation = 3; // modulation
+      const auto spriteClass = data.read<std::uint32_t>();
+#if MCRTX_HAS_SPRITES
+      remixapi_InstanceInfoSpriteEXT sprite = {};
+      if ((spriteClass == 2 && m_weatherSprites) || (spriteClass == 1 && m_particleSprites)) {
+        sprite.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_SPRITE_EXT;
+        sprite.flags = REMIXAPI_SPRITE_SOFT_DEPTH_EXT | (m_spriteLit ? REMIXAPI_SPRITE_LIT_EXT : 0u);
+        sprite.softDistance = spriteClass == 1 ? .25f : .5f; // blocks
+        if (!blend.alphaBlendEnabled) { // The extension applies to blended draws; vanilla's particles are alpha-tested.
+          blend.alphaBlendEnabled = 1;
+          blend.srcColorBlendFactor = blend.srcAlphaBlendFactor = 6;
+          blend.dstColorBlendFactor = blend.dstAlphaBlendFactor = 7;
+        }
+        sprite.pNext = identity.pNext; identity.pNext = &sprite;
+      }
+#else
+      (void)spriteClass;
+#endif
       info.pNext = &blend;
       check(m_api.DrawInstance(&info));
       break;
@@ -839,6 +1142,7 @@ bool Runtime::terrainPublish() {
       releaseTerrain(found->second); // Before the meshes it names.
 #endif
       for (const auto mesh : found->second.handles) if (mesh) check(m_api.DestroyMesh(mesh));
+      if (found->second.fire) --m_fireSections;
       m_chunks.erase(found);
       changed = true;
     }
@@ -850,6 +1154,7 @@ bool Runtime::terrainPublish() {
     if (!result) break;
     if (result->failed) { m_terrain.retry(std::move(result)); break; }
     TerrainMesh next;
+    next.fire = result->fire;
     next.lifetime = result->inputs.lifetime;
     next.world = result->inputs.world;
     const auto previous = m_chunks.find(result->inputs.key);
@@ -918,6 +1223,8 @@ bool Runtime::terrainPublish() {
     if (committed && m_useRetained) retainTerrain(result->inputs.key, m_chunks[result->inputs.key]);
     if (committed) releaseTerrain(next);
 #endif
+    // After the swap `next` is the section replaced (or a new key's empty one).
+    if (committed) m_fireSections += int(m_chunks[result->inputs.key].fire) - int(next.fire);
     // Destroy discarded allocations or the previous committed section after swapping.
     for (unsigned p = 0; p < 2; ++p) if (next.handles[p] && !reused[p]) check(m_api.DestroyMesh(next.handles[p]));
     changed |= committed;
@@ -975,11 +1282,11 @@ void Runtime::retainTerrain(const ChunkKey &key, TerrainMesh &chunk) {
     info.doubleSided = 1;
     if (handle) check(m_updateRetained(handle, &info)); // Keeps its visibility.
     else {
-      check(m_createRetained(&info, &handle));
+      check(m_createRetained(&info, 1, &handle));
       if (!chunk.visible) {
-        remixapi_RetainedInstanceUpdate hidden = {};
-        hidden.handle = handle;
-        hidden.flags = REMIXAPI_RETAINED_UPDATE_VISIBILITY;
+        remixapi_SceneInstanceChangeEXT hidden = {};
+        hidden.instance = handle;
+        hidden.fields = REMIXAPI_SCENE_INSTANCE_VISIBLE_EXT;
         check(m_updateRetainedMany(&hidden, 1));
       }
     }
@@ -1004,7 +1311,7 @@ void Runtime::drawTerrain() {
   // must stay resident, and raster skips traced draws while tracing anyway.
   const bool cullRetained = m_useRetained && rasterBackend();
   const bool shifted = m_useRetained && m_floatingOrigin != m_retainedOrigin;
-  std::vector<remixapi_RetainedInstanceUpdate> updates;
+  std::vector<remixapi_SceneInstanceChangeEXT> updates;
 #endif
   for (auto &[key, chunk] : m_chunks) {
     // Submit all resident lights, independent of the raster frustum. API changes
@@ -1020,6 +1327,18 @@ void Runtime::drawTerrain() {
         sphere.sType = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT;
         sphere.position = {position[0], position[1], position[2]};
         sphere.radius = torch.source.radius;
+        // The light sits in the flame: the torch's own head does not shadow it,
+        // and a light with a reach of its own (redstone) ends there.
+        remixapi_LightInfoShadowClearanceEXT clearance{};
+        clearance.sType = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SHADOW_CLEARANCE_EXT;
+        clearance.distance = torch.source.clearance;
+        remixapi_LightInfoRangeEXT reach{};
+        reach.sType = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_RANGE_EXT;
+        reach.range = torch.source.range;
+        const void *chain = nullptr;
+        if (reach.range > 0) { reach.pNext = chain; chain = &reach; }
+        if (clearance.distance > 0) { clearance.pNext = chain; chain = &clearance; }
+        sphere.pNext = const_cast<void *>(chain);
         remixapi_LightInfo info{};
         info.sType = REMIXAPI_STRUCT_TYPE_LIGHT_INFO;
         info.pNext = &sphere;
@@ -1062,17 +1381,17 @@ void Runtime::drawTerrain() {
       const auto transform = terrainTransform(key);
       for (const auto handle : chunk.retained) {
         if (!handle) continue;
-        remixapi_RetainedInstanceUpdate update = {};
-        update.handle = handle;
+        remixapi_SceneInstanceChangeEXT update = {};
+        update.instance = handle;
         if (shifted) {
-          update.flags |= REMIXAPI_RETAINED_UPDATE_TRANSFORM;
+          update.fields |= REMIXAPI_SCENE_INSTANCE_TRANSFORM_EXT;
           update.transform = transform;
         }
         if (visible != chunk.visible) {
-          update.flags |= REMIXAPI_RETAINED_UPDATE_VISIBILITY;
+          update.fields |= REMIXAPI_SCENE_INSTANCE_VISIBLE_EXT;
           update.visible = visible;
         }
-        if (update.flags) updates.push_back(update);
+        if (update.fields) updates.push_back(update);
       }
       chunk.visible = visible;
       continue;
@@ -1106,6 +1425,30 @@ void Runtime::drawTerrain() {
       check(m_api.DestroyLight(it->second.handle));
       it = m_torchLights.erase(it);
     } else ++it;
+  }
+  for (const auto handle : m_droppedHeldLights) check(m_api.DestroyLight(handle));
+  m_droppedHeldLights.clear();
+  for (auto &[entity, light] : m_heldLights) {
+    if (!light.seen) {
+      remixapi_LightInfoSphereEXT sphere{};
+      sphere.sType = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT;
+      sphere.position = {light.position[0], light.position[1], light.position[2]};
+      sphere.radius = .1f;
+      // The hand and the player's own body around it do not shadow it.
+      remixapi_LightInfoShadowClearanceEXT clearance{};
+      clearance.sType = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SHADOW_CLEARANCE_EXT;
+      clearance.distance = .6f;
+      sphere.pNext = &clearance;
+      remixapi_LightInfo info{};
+      info.sType = REMIXAPI_STRUCT_TYPE_LIGHT_INFO;
+      info.pNext = &sphere;
+      info.hash = 0x6800000000000000ull | std::uint32_t(entity);
+      info.radiance = {light.radiance[0], light.radiance[1], light.radiance[2]};
+      if (light.handle) check(m_api.UpdateLightDefinition(light.handle, &info));
+      else check(m_api.CreateLight(&info, &light.handle));
+      light.seen = true;
+    }
+    check(m_api.DrawLightInstance(light.handle));
   }
 }
 }

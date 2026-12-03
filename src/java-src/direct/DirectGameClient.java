@@ -10,12 +10,8 @@ import java.util.Date;
 /** Explicit direct-rendering frame lifecycle; gameplay and GUI calculations stay in Java. */
 public final class DirectGameClient {
     private DirectGameClient() { }
-    private static float setting(String key){
-        try{float value=Float.parseFloat(mcrtx.bridge.McrtxRuntimeConfig.getEnvironmentValue(key));return Float.isFinite(value)?Math.max(30,Math.min(120,value)):70;}
-        catch(NumberFormatException absent){return 70;}
-    }
-    private static final float WORLD_FOV=setting("MCRTX_GAMEPLAY_FOV"),VIEW_FOV=setting("MCRTX_VIEWMODEL_FOV");
-    public static float adjustFov(float vanilla){return vanilla*WORLD_FOV/70;}
+    /** The settings menu's FOV in place of vanilla's 70; vanilla's own changes (under water) scale with it. */
+    public static float adjustFov(float vanilla){return vanilla*mcrtx.bridge.McrtxSettings.GAMEPLAY_FOV.get()/70;}
 
     private static long metricsAt;
     private static long[] metrics=new long[4];
@@ -39,7 +35,7 @@ public final class DirectGameClient {
         game.J=false;
         try{game.d();}catch(Throwable cleanup){cleanup.printStackTrace();Display.destroy();}
     }
-    public static void started(Minecraft game){metricsAt=0;frameRates="Direct Remix";DirectGameWorld.reset();game.m=null;game.z.g=false;game.z.k=false;screen(game);}
+    public static void started(Minecraft game){metricsAt=0;frameRates="Direct Remix";DirectGameWorld.reset();DirectGameOverlays.reset();game.m=null;game.z.g=false;game.z.k=false;screen(game);McrtxSettingsCategories.applySavedSettings();}
     public static void screen(Minecraft game){DirectBridge.control(3,game.r!=null?1:0,0,0,null);}
     public static void begin(px renderer){
         Minecraft game=renderer.j;Display.poll();frameRates(game);
@@ -48,7 +44,22 @@ public final class DirectGameClient {
         game.z.g=false;game.z.k=false;
         DirectRenderer.beginFrame(w,h);
     }
-    public static void end(Minecraft game){DirectRenderer.present();}
+    public static void end(Minecraft game){settingsHotkey(game);if(game.f==null)DirectGameOverlays.noHeldLights();DirectRenderer.present();}
+    private static boolean settingsHotkeyHeld,lightLevelHotkeyHeld;
+    /** Alt+B, main's: the settings menu, over the game, the main menu, the pause menu or the options. */
+    private static void settingsHotkey(Minecraft game){
+        boolean held=(org.lwjgl.input.Keyboard.isKeyDown(56)||org.lwjgl.input.Keyboard.isKeyDown(184))&&org.lwjgl.input.Keyboard.isKeyDown(48);
+        if(held&&!settingsHotkeyHeld){
+            if(game.r instanceof McrtxQuickSettingsScreen)game.a(((McrtxQuickSettingsScreen)game.r).getParentScreen());
+            else if(game.r==null||game.r.getClass().getName().equals("fu")||game.r.getClass().getName().equals("gc")||game.r.getClass().getName().equals("oz"))
+                game.a(new McrtxQuickSettingsScreen(game.r));
+        }
+        settingsHotkeyHeld=held;
+        // F7, main's: the light level overlay.
+        boolean f7=org.lwjgl.input.Keyboard.isKeyDown(65);
+        if(f7&&!lightLevelHotkeyHeld&&game.r==null&&game.f!=null)mcrtx.bridge.McrtxSettings.LIGHT_LEVEL_OVERLAY.cycle(1);
+        lightLevelHotkeyHeld=f7;
+    }
     public static void releaseMouse(vy mouse){
         org.lwjgl.input.Mouse.setGrabbed(false);
         org.lwjgl.input.Mouse.setCursorPosition(Display.getWidth()/2,Display.getHeight()/2);
@@ -65,6 +76,17 @@ public final class DirectGameClient {
             return DirectBridge.control(6,0,0,0,file.getAbsolutePath())?"Screenshot queued: "+file.getName():"Screenshot request failed";
         }catch(Exception error){return "Screenshot failed: "+error.getMessage();}
     }
+    /** Vanilla's fog as px.h(F) (colour) and px.a(IF) (mode and distances) set it, and the sky's time and weather. */
+    private static void atmosphere(px renderer,Minecraft game,ls camera,float partial){
+        renderer.h(partial); // Fog colour into px.g/h/i; its glClearColor is discarded.
+        int mode;float start=0,end=0,density=0;
+        if(renderer.D||camera.a(ln.g)){mode=1;density=.1f;} // In a cloud or water.
+        else if(camera.a(ln.h)){mode=1;density=2f;} // Lava.
+        else{mode=3;end=renderer.k;start=game.f.t.c?0:renderer.k*.25f;} // The Nether's starts at the eye.
+        DirectRenderer.atmosphere(mode,clamp(renderer.g),clamp(renderer.h),clamp(renderer.i),start,end,density,
+            clamp(game.f.b(partial)),clamp(game.f.g(partial)),clamp(game.f.f(partial)));
+    }
+    private static float clamp(float value){return value>=0?Math.min(1,value):0;}
     public static void world(px renderer,float partial,long deadline){
         Minecraft game=renderer.j;if(game.i==null)game.i=game.h;
         renderer.a(partial); // Ray picking remains gameplay-owned.
@@ -76,25 +98,42 @@ public final class DirectGameClient {
         DirectRenderer.ui=false;DirectRenderer.layer=0;DirectRenderer.depthEnabled=true;
         DirectRenderer.cullEnabled=true;DirectRenderer.blendEnabled=false;DirectRenderer.alphaEnabled=true;
         renderer.a(partial,0); // Vanilla camera collision, bobbing, hurt, sleeping and third person.
+        boolean numos=DirectRenderer.numosSky;
+        if(numos){
+            // Vanilla's far plane is the view distance, and what lies past it is the sky's: the
+            // ground under the NUMOS sky has to reach its horizon.
+            float[] p=DirectTransforms.projection();float near=p[14]/(p[10]-1),far=16384;
+            if(near>0&&near<far){p[10]=-(far+near)/(far-near);p[14]=-2*far*near/(far-near);}
+        }
         DirectGameWorld.environment(game.g,partial);
         DirectRenderer.medium(camera.a(ln.g)); // Eye in water (ln.g); vanilla's underwater fog test.
+        atmosphere(renderer,game,camera,partial);
         DirectRenderer.terrainView(DirectGameWorld.originX,DirectGameWorld.originY,DirectGameWorld.originZ);
         sr frustum=new sr();frustum.a(DirectGameWorld.originX,DirectGameWorld.originY,DirectGameWorld.originZ);
         DirectGameWorld.sky(game.g,partial);
+        if(numos)DirectGameWorld.ground(game.g);
         DirectGameWorld.terrain(game.g,camera,0,partial);
         DirectGameWorld.pump(game.g,camera,false);
         DirectGameWorld.entities(game.g,camera.e(partial),frustum,partial);
-        game.j.b(camera,partial);game.j.a(camera,partial);
+        DirectRenderer.sprite=1;try{game.j.b(camera,partial);game.j.a(camera,partial);}finally{DirectRenderer.sprite=0;}
         if(camera instanceof gs&&game.y!=null&&!game.z.z){
-            gs player=(gs)camera;game.g.a(player,game.y,0,player.c.b(),partial);game.g.b(player,game.y,0,player.c.b(),partial);
+            gs player=(gs)camera;game.g.a(player,game.y,0,player.c.b(),partial);if(!DirectGameOverlays.outline(game))game.g.b(player,game.y,0,player.c.b(),partial);
         }
-        renderer.c(partial); // Weather geometry, including rain/snow and splash particles.
-        game.g.b(partial); // Clouds use the same CPU tessellator as other transient effects.
+        DirectGameOverlays.lightLevels(game);
+        DirectGameOverlays.heldLights(game,partial);
+        // Weather geometry, including rain/snow and splash particles.
+        if(mcrtx.bridge.McrtxSettings.GAME_RAIN.on()){DirectRenderer.sprite=2;try{renderer.c(partial);}finally{DirectRenderer.sprite=0;}}
+        // Clouds use the same CPU tessellator as other transient effects. The NUMOS sky has its own.
+        if(!numos)game.g.b(partial);
         DirectRenderer.layer=2;DirectRenderer.ui=false;DirectRenderer.alphaEnabled=true;
         DirectRenderer.blendEnabled=false;DirectRenderer.cullEnabled=true;DirectRenderer.color=0xffffffff;
         DirectTransforms.select(5889);DirectTransforms.loadIdentity();
-        DirectTransforms.perspective(VIEW_FOV,(float)game.d/game.e,.05f,128);
+        DirectTransforms.perspective(mcrtx.bridge.McrtxSettings.VIEW_MODEL_FOV.get(),(float)game.d/game.e,.05f,128);
         DirectTransforms.select(5888);
-        renderer.b(partial,0);DirectRenderer.layer=0;
+        // The first-person body has its own arms: of vanilla's hand pass only the fire, water and
+        // in-block overlays remain.
+        if(!mcrtx.bridge.McrtxSettings.FIRST_PERSON_BODY.on())renderer.b(partial,0);
+        else if(!game.z.A&&!game.i.N()){DirectTransforms.loadIdentity();renderer.c.b(partial);}
+        DirectRenderer.layer=0;
     }
 }

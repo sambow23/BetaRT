@@ -39,7 +39,7 @@ public final class DirectTransportTest {
                 for (int column = 0; column < 4; ++column) frame.number(row == column ? 1f : 0f);
             frame.integer(0); frame.integer(1); frame.integer(0xffff0000);
             frame.integer(7); frame.integer(0); frame.integer(0);
-            frame.integer(6); frame.integer(7); frame.integer(0); frame.end(at);
+            frame.integer(6); frame.integer(7); frame.integer(0); frame.integer(0); frame.end(at);
             require(DirectBridge.submit(resources.buffer(), frame.buffer()), "Submit triangle");
             // Native must own copies; corrupting reused Java storage cannot change the frame.
             resources.clear(); frame.clear();

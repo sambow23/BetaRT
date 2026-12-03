@@ -2,6 +2,9 @@
 #include "mcrtx/direct/protocol.hpp"
 #include "mcrtx/chunks/terrain_pipeline.hpp"
 #include <remix/remix_native_ext.h>
+#if MCRTX_HAS_SKY
+#include <remix/remix_sky_ext.h>
+#endif
 #include <atomic>
 #include <filesystem>
 #include <functional>
@@ -55,6 +58,7 @@ private:
     std::array<std::uint64_t, 2> retained {};
     std::array<remixapi_MeshHandle, 2> retainedMeshes {};
     bool visible = true;
+    bool fire = false;
   };
 #if MCRTX_HAS_RETAINED_INSTANCES
   void retainTerrain(const ChunkKey &key, TerrainMesh &chunk);
@@ -100,13 +104,42 @@ private:
 #endif
   PFN_remixapi_GetBackendCapabilitiesEXT m_backendCaps = nullptr;
 #if MCRTX_HAS_RETAINED_INSTANCES
-  PFN_remixapi_CreateRetainedInstance m_createRetained = nullptr;
-  PFN_remixapi_UpdateRetainedInstance m_updateRetained = nullptr;
-  PFN_remixapi_UpdateRetainedInstances m_updateRetainedMany = nullptr;
-  PFN_remixapi_DestroyRetainedInstances m_destroyRetained = nullptr;
-  PFN_remixapi_DrawRetainedInstances m_drawRetained = nullptr;
+  // OpenRemix's scene instances.
+  PFN_remixapi_AddSceneInstancesEXT m_createRetained = nullptr;
+  PFN_remixapi_SetSceneInstanceEXT m_updateRetained = nullptr;
+  PFN_remixapi_ChangeSceneInstancesEXT m_updateRetainedMany = nullptr;
+  PFN_remixapi_RemoveSceneInstancesEXT m_destroyRetained = nullptr;
+  PFN_remixapi_DrawSceneInstancesEXT m_drawRetained = nullptr;
 #endif
   bool m_useRetained = false;
+  // Textures whose pixels are rewritten in place (Op::UpdateTexture). Without
+  // the runtime's export an update recreates the texture, as before.
+  struct DynamicTexture { std::uint32_t width = 0, height = 0; remixapi_Format format {}; bool dynamic = false; };
+  std::unordered_map<std::uint64_t, DynamicTexture> m_dynamicTextures;
+#if MCRTX_HAS_DYNAMIC_TEXTURES
+  PFN_remixapi_UpdateTextureEXT m_updateTexture = nullptr;
+  PFN_remixapi_UpdateUITextureRegionEXT m_updateUiTexture = nullptr;
+#endif
+  void createTexture(std::uint64_t id, const remixapi_TextureInfo &info, bool dynamic);
+  // Weather (and, opted in, particles) as soft sprites lit by the scene.
+  bool m_weatherSprites = true, m_particleSprites = false, m_spriteLit = false;
+  // Vanilla's fog (MCRTX_FOG) and the last state given to the runtime.
+  bool m_fog = false;
+  remixapi_FogInfo m_lastFog {};
+  // The NUMOS sky (MCRTX_SKY=numos, or the runtime menu's Sky tab), driven by
+  // the game's time and weather while it renders (poll's state word, bit 4).
+  std::atomic<bool> m_numos {false};
+  bool m_skyBuilt = false;
+  const char *m_skyPreset = nullptr;
+#if MCRTX_HAS_SKY
+  PFN_remixapi_SetSkyTimeEXT m_skyTime = nullptr;
+  PFN_remixapi_SetSkyWeatherPresetEXT m_skyWeather = nullptr;
+  PFN_remixapi_GetSkyStateEXT m_skyState = nullptr;
+#endif
+  void skyUpdate(float angle, float rain, float thunder);
+  // Resident sections holding fire: Java keeps the atlas's animation uploaded
+  // only while there is one (poll's state word, bit 3).
+  std::atomic<int> m_fireSections {0};
   // Water as a translucent body (MCRTX_WATER_TRANSLUCENT=0: the blended texture),
   // and whether this frame's eye is in it (Op::Medium).
   bool m_translucentWater = true, m_cameraInWater = false;
@@ -114,6 +147,10 @@ private:
   // MCRTX_UNDERWATER_DISTANCE): absorbed light becomes this colour lit by the sky.
   remixapi_Float3D m_underwaterColor{};
   float m_underwaterDistance = 0;
+  // The water body: its colour over a distance and its refractive index (the
+  // client's settings menu, control 8).
+  remixapi_Float3D m_waterColor{};
+  float m_waterDistance = 0, m_waterIndex = 0;
   std::array<double, 3> m_retainedOrigin {};
   remixapi_LightHandle m_daylight = nullptr;
   std::unordered_map<std::uint64_t, Material> m_materials;
@@ -125,6 +162,16 @@ private:
     bool seen = false;
   };
   std::unordered_map<std::uint64_t, TorchLight> m_torchLights;
+  // The lights of the torches in players' hands (the client's control 10), by
+  // entity, about the floating origin; drawn with the terrain's lights while
+  // held. seen: the definition is the runtime's; a light not held is removed.
+  std::unordered_map<int, TorchLight> m_heldLights;
+  std::vector<remixapi_LightHandle> m_droppedHeldLights;
+  // Control 10 as it arrived (lit, "x,y,z,r,g,b"), applied with the next frame
+  // of the client's: the light moves with the camera it was placed for, and
+  // does not redraw the frame before it.
+  std::unordered_map<int, std::pair<bool, std::array<float, 6>>> m_heldLightChanges;
+  bool m_quietControl = false;
   TerrainPipeline m_terrain;
   std::array<double, 3> m_origin {}, m_floatingOrigin {};
   std::array<float, 16> m_view {};

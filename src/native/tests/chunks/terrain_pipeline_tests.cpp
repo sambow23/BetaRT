@@ -169,9 +169,9 @@ void fairnessAndReset() {
   pipeline.allocate(oldest, 1, 1);
   require(update(pipeline, oldest, 1, 1, 1, kFull, blocks), "oldest admission failed");
   for (int i = 0; i < 10; ++i) {
-    ChunkKey near {i * 48, 0, 0, 0};
-    pipeline.allocate(near, 1, i + 2);
-    require(update(pipeline, near, 1, i + 2, 1, kFull, blocks), "near admission failed");
+    ChunkKey nearKey {i * 48, 0, 0, 0};
+    pipeline.allocate(nearKey, 1, i + 2);
+    require(update(pipeline, nearKey, 1, i + 2, 1, kFull, blocks), "near admission failed");
   }
   for (int i = 0; i < 8; ++i) {
     auto next = waitResult(pipeline);
@@ -311,7 +311,7 @@ void torchLighting() {
   for (unsigned i = 0; i < 5; ++i) {
     const auto& torch = torches[i + 2];
     require(torch.position[0] == x[i] && torch.position[2] == z[i] &&
-            std::abs(torch.position[1] - (i + (i < 4 ? .945f : .745f))) < 1.e-5f,
+            std::abs(torch.position[1] - (i + (i < 4 ? .7625f : .5625f))) < 1.e-5f,
             "torch flame disagrees with block orientation or cell coordinates");
     require(torch.radius > 0 && torch.radiance[0] > torches[1].radiance[0], "normal torch intensity/radius invalid");
   }

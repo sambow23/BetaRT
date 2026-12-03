@@ -23,6 +23,10 @@
 #include <unordered_map>
 #include <vector>
 
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
 namespace mcrtx::perf {
 
 std::uint64_t threadCpuNanoseconds() noexcept {

@@ -58,6 +58,23 @@ public final class DirectRenderer {
         entity.passes.clear();objectSpace=true;rasterVisible=visible;
     }
     public static void endEntity(){entity=null;objectSpace=false;rasterVisible=true;rasterEffectDepth=0;}
+    // The first-person hand and held item, path traced (MCRTX_PT_VIEW_MODEL=0: raster).
+    /** Sprite class of the raster-only draws that follow: 0 none, 1 particle, 2 weather. */
+    public static int sprite;
+    /** Remix instance category bits added to the draws that follow (the player's own body). */
+    public static int category;
+    /** A material of the caller's in place of the bound texture's, for the draws that follow; 0 for none. */
+    public static long materialOverride;
+    /** Changes when every resource identifier was dropped: what a caller allocated before is gone. */
+    public static long epoch(){return epoch;}
+    /** Whether the runtime's NUMOS sky is drawing (the renderer's report): it has its own clouds and needs a ground. */
+    public static volatile boolean numosSky;
+    private static final Object VIEW_MODEL_OWNER=new Object();
+    private static final boolean TRACE_VIEW_MODEL=!"0".equals(mcrtx.bridge.McrtxRuntimeConfig.getEnvironmentValue("MCRTX_PT_VIEW_MODEL"));
+    private static boolean viewModelBody;
+    /** Around vanilla's first-person hand/item (ra.a(F)); its overlays (ra.b) stay raster. */
+    public static void beginViewModel(){if(TRACE_VIEW_MODEL&&layer==2&&entity==null){beginEntity(VIEW_MODEL_OWNER,true);viewModelBody=true;}}
+    public static void endViewModel(){if(viewModelBody){viewModelBody=false;endEntity();}}
     public static void beginRasterEffect(){++rasterEffectDepth;}
     public static void endRasterEffect(){if(rasterEffectDepth>0)--rasterEffectDepth;}
     private static long instanceIdentity(Mesh mesh){
@@ -101,7 +118,7 @@ public final class DirectRenderer {
         width = Math.max(1, drawableWidth); height = Math.max(1, drawableHeight);
         frame.clear(); uiVertices.clear(); uiIndices.clear(); uiCommands.clear();
         transientIndex = 0; Arrays.fill(cameraSent, false);
-        worldCamera=false;objectSpace=false;entity=null;rasterEffectDepth=0;rasterVisible=true;
+        worldCamera=false;objectSpace=false;entity=null;rasterEffectDepth=0;rasterVisible=true;viewModelBody=false;sprite=0;category=0;materialOverride=0;
         environmentEnabled=false;environment=new float[]{0,0,0,0,-1,0,0,0,0};
         for (long id : retiredMeshes) {
             int command = resources.command(6); resources.id(id); resources.end(command);
@@ -223,7 +240,7 @@ public final class DirectRenderer {
         if (!inFrame) return;
         if (!cameraSent[layer]) camera(layer);
         int textureId = textureEnabled ? texture : 0;
-        long material = material(textureId);
+        long material = materialOverride!=0?materialOverride:material(textureId);
         long meshId;
         if (persistent) {
             Long found = mesh.variants.get(material);
@@ -240,7 +257,7 @@ public final class DirectRenderer {
             int at=frame.command(20);frame.integer(depthEnabled?1:0);frame.integer(depthWrite?1:0);frame.integer(depthCompare);frame.integer(colorWrites?0:1);frame.end(at);lastDepthState=depthState;
         }
         int command = frame.command(17); frame.id(meshId);
-        boolean traced=entity!=null&&layer==0&&rasterEffectDepth==0&&depthCompare!=2&&!polygonOffset&&colorWrites;
+        boolean traced=entity!=null&&(layer==0||layer==2&&viewModelBody&&!blendEnabled)&&rasterEffectDepth==0&&depthCompare!=2&&!polygonOffset&&colorWrites;
         frame.id(traced?instanceIdentity(mesh):0);frame.integer(traced?1:2);frame.integer(rasterVisible?1:0);
         float[] model = DirectTransforms.model();
         if(layer==0&&worldCamera&&!objectSpace){
@@ -250,11 +267,20 @@ public final class DirectRenderer {
         for (int row = 0; row < 3; ++row)
             for (int column = 0; column < 4; ++column) frame.number(model[column * 4 + row]);
         // Category masks retain the public Remix 0.1003 values.
-        frame.integer((layer == 1 ? DirectConstants.SKY : layer == 2 ? DirectConstants.VIEW_MODEL : 0)|(polygonOffset?1<<12:0));
+        frame.integer((layer == 1 ? DirectConstants.SKY : layer == 2 ? DirectConstants.VIEW_MODEL : 0)|(polygonOffset?1<<12:0)|category);
         frame.integer(cullEnabled ? 0 : 1); frame.integer(color);
         frame.integer(alphaEnabled ? alphaCompare : 7); frame.integer(alphaReference);
         frame.integer(blendEnabled ? 1 : 0); frame.integer(sourceBlend); frame.integer(destinationBlend);
-        frame.integer(vertexColor ? 1 : 0); frame.end(command);
+        frame.integer(vertexColor ? 1 : 0);
+        frame.integer(layer==0&&!traced?sprite:0); frame.end(command);
+    }
+    /** Vanilla's fog (mode 0 none, 1 exponential, 3 linear) and the sky's time and weather; after medium(). */
+    public static void atmosphere(int mode,float r,float g,float b,float start,float end,float density,float angle,float rain,float thunder){
+        if(mode==3&&!(end>start))mode=0;
+        int command=frame.command(22);frame.integer(mode);
+        for(float v:new float[]{r,g,b,angle,rain,thunder})if(!(v>=0&&v<=1))throw new IllegalArgumentException("Atmosphere value out of range");
+        for(float v:new float[]{r,g,b,Math.max(0,start),Math.max(0,end),Math.max(0,density),angle,rain,thunder})frame.number(v);
+        frame.end(command);
     }
     /** Whether the eye is under water; before the world camera, which carries it. */
     public static void medium(boolean inside) {

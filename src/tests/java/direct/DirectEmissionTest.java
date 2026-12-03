@@ -23,7 +23,7 @@ public final class DirectEmissionTest {
         int mask=DirectTextures.allocate();DirectTextures.image(mask,new int[]{0xffffffff},1,1,false,false);
         DirectRenderer.resources.clear();DirectRenderer.writeMaterial(123,texture,mask,3,2,1);
         ByteBuffer source=DirectRenderer.resources.buffer(),p=source.duplicate().order(ByteOrder.LITTLE_ENDIAN);
-        p.limit(source.position());p.position(0);require(p.getInt()==0x54435244&&p.getInt()==6,"Protocol 6");
+        p.limit(source.position());p.position(0);require(p.getInt()==0x54435244&&p.getInt()==7,"Protocol 7");
         int materials=0,textures=0;
         while(p.hasRemaining()) {
             int op=p.getInt(),size=p.getInt(),end=p.position()+size;

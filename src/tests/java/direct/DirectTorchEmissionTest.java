@@ -38,7 +38,7 @@ public final class DirectTorchEmissionTest {
             at=p.command(17);p.id(id);p.id(id);p.integer(0);p.integer(1);
             for(float v:new float[]{1,0,0,0,0,1,0,0,0,0,1,0})p.number(v);
             p.integer(0);p.integer(1);p.integer(0xffffffff);p.integer(7);p.integer(0);
-            p.integer(0);p.integer(6);p.integer(7);p.integer(0);p.end(at);
+            p.integer(0);p.integer(6);p.integer(7);p.integer(0);p.integer(0);p.end(at);
         }
         return p;
     }

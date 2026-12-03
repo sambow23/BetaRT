@@ -87,8 +87,50 @@ sections between frames (`MCRTX_PERSISTENT_STATIC`); recording and presenting ru
 runtime render thread while the next frame is built (`MCRTX_ASYNC_PRESENT`); shadow rays
 stop at the first blocker (`MCRTX_PT_SHADOW_EARLY_OUT`); and one-sided entity models cull
 back faces in traversal (`MCRTX_PT_HARDWARE_FACE_CULLING`; terrain is double-sided). Set a
-variable to `0` to disable its feature. These apply at every launch over the saved runtime-menu
-profile, so a panel change lasts for that session.
+variable to `0` to disable its feature. Left unset, each is BetaRT's default for the runtime
+(`remixapi_SetConfigDefaultEXT`): a value saved in the runtime menu's profile stays. Set to `0`
+or `1`, it applies at every launch over the profile. `MCRTX_PT_SOFT_SPHERE_LIGHTS` (torches
+without a hard disc where one meets its wall) follows the same rule.
+
+Other features of the paired runtime, each with a switch:
+
+- `MCRTX_DYNAMIC_TEXTURES=0`: water, lava, portal and the water normal map are textures whose
+  pixels are rewritten in place; `0` recreates them on every animation frame. The terrain atlas
+  is not uploaded again for a tick animation, except while a loaded section holds fire.
+- `MCRTX_PT_VIEW_MODEL=0`: the first-person hand and held item are path traced; `0` draws them
+  as raster overlays. Their in-block, fire and water overlays are always raster.
+- `MCRTX_PT_LIT_WEATHER=0`: rain and snow are lit by the scene and fade into what they meet.
+  `MCRTX_PT_LIT_PARTICLES=1` does the same for particles (off: it blends them, and darkens
+  flames and other particles vanilla draws at full brightness).
+- `MCRTX_FOG`: `vanilla` (default; the game's fog colour and distances as a raster game draws
+  them, path traced backend only), `glow` (the same with the glow of lights, sun and sky in it),
+  `volumetric` (a traced medium) or `off`. `MCRTX_FOG_BRIGHTNESS` scales the fog colour.
+- `MCRTX_SKY=numos`: OpenRemix's physical sky and clouds in place of the game's sky and clouds,
+  at the game's time and weather (needs a runtime built with it; not on Metal). Turning it on
+  in the runtime menu's Sky tab does the same. While it draws, a plain at sea level runs from
+  the edge of the loaded chunks to the horizon: NUMOS draws no ground of its own there.
+  `MCRTX_SKY=vanilla` turns it off over a saved profile. `MCRTX_SKY_NORTH` (degrees) and
+  `MCRTX_SKY_RADIANCE` tune its sun path and brightness.
+- The settings menu (Alt+B in game) is main's, with what this renderer and OpenRemix have of
+  its categories, saved in `mcrtx-runtime.env` under main's keys. Gameplay: FOV and hand FOV,
+  the player's own shadow in first person (the body as OpenRemix's third-person player model,
+  unseen by the camera, with `rtx.native.pathtrace.playerModelShadows`: a runtime without that
+  setting shows it in reflections only) or the whole body with where the eye sits in it, the
+  light of a torch, redstone torch or lava bucket in any player's hand, the light level
+  overlay (also F7) and the block
+  outline's styles (glow and RGB are traced and light their surroundings).
+  Graphics: upscaler, its preset, ray reconstruction, the sky (NUMOS or vanilla), game rain and
+  the NUMOS haze (on, strength, shadowing). Debug: entities, living entities, dropped items.
+  The Graphics settings are OpenRemix's, applied at every launch over the OpenRemix menu's
+  saved profile: change them here. The sky set here also takes the place of `MCRTX_SKY`.
+- Water's body, in the same menu (Material): what the distance
+  (blocks; default 10) of water leaves of white light (red, green, blue; default 0.02, 0.08,
+  0.22) and the refractive index (1.333). The colour is also deep water's own in the sun (a
+  pale one is white water); the distance is how deep the bed stays visible. The menu saves
+  them in `mcrtx-runtime.env` under main's keys (`MCRTX_WATER_TRANSMITTANCE_COLOR_R`, `_G`,
+  `_B`, `MCRTX_WATER_TRANSMITTANCE_MEASUREMENT_DISTANCE`, `MCRTX_WATER_REFRACTIVE_INDEX`).
+- Torches: the light sits in the flame with a shadow clearance of 0.2 blocks, and a redstone
+  torch's light ends 8 blocks away.
 
 ## Verification
 
@@ -111,7 +153,7 @@ The pathtrace run also checks streamed dynamic faces across the camera horizon,
 including mirrored transforms and both raster/ray primary visibility. GPU tests
 use isolated OpenRemix configuration directories under their output directory.
 
-The private JNI protocol is version 6, independently of the public Remix SDK.
+The private JNI protocol is version 7, independently of the public Remix SDK.
 Update the patched JAR and JNI together. The paired openremix runtime supplies
 camera environment metadata and tracing/denoising statistics. Lighting and sampling
 statistics are optional: CMake checks the SDK types, missing exports are non-fatal,
@@ -194,12 +236,12 @@ their existing layouts; compact water/lava/portal textures load their named sibl
 Maps are cached by content under `mcrtx_texturepack_cache/direct` so reloads preserve
 queued resource lifetimes. Missing maps use roughness 1, metalness 0 and geometric normals.
 
-Use the paired OpenRemix EON/GGX runtime and protocol 6 JNI/client artifacts.
+Use the paired OpenRemix EON/GGX runtime and protocol 7 JNI/client artifacts.
 Emissive maps retain intrinsic block intensities. Torch and lit redstone-torch tips
 use authored maps or procedural masks for their visible glow. Their reserved terrain
 material IDs select OpenRemix's `MaterialInfoEmissionEXT` policy to suppress duplicate
 area lights; the existing analytic sphere lights keep their brightness and placement.
-Use the matching updated client, JNI and OpenRemix together; protocol 6 is unchanged.
+Use the matching updated client, JNI and OpenRemix together.
 Displacement is deferred. The existing `reblur-sh` setting enables separate PBR
 diffuse/specular denoising, followed by TAA/FSR. Mapped normals and roughness guide
 reflection filtering; visible emissive maps stay sharp. `localDenoiser` controls

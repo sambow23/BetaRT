@@ -15,7 +15,7 @@ public final class DirectGameWorld {
     private static final int[][] emissionPixels=new int[256][];
     private static DirectRenderer.Mesh dome,stars,sun,moon;
     private DirectGameWorld() { }
-    public static void reset(){atlas=water=lava=portal=0;atlasRevision=-1;Arrays.fill(emissionTextures,0);Arrays.fill(emissionPixels,null);DirectWaterNormal.reset();}
+    public static void reset(){atlas=water=lava=portal=grass=0;atlasRevision=-1;atlasAnimation=-1;Arrays.fill(emissionTextures,0);Arrays.fill(emissionPixels,null);DirectWaterNormal.reset();}
     public static void initialize(n renderer,Minecraft game,ji textures){
         renderer.t=game;renderer.l=textures;renderer.a=new ArrayList();renderer.m=new ArrayList();
         renderer.H=-1;renderer.f=renderer.g=renderer.h=-9999;renderer.c=ge.d(0);
@@ -41,6 +41,23 @@ public final class DirectGameWorld {
     public static void invalidate(n renderer,int x0,int y0,int z0,int x1,int y1,int z1){
         DirectSectionUpdates.queueRegion(x0,y0,z0,x1,y1,z1);
     }
+    private static java.util.List<ps> playerHeads;
+    /** The display lists of the head and its overlay in each of the player renderer's models (ds: body and armour; fh.a, fh.b). */
+    private static java.util.Set<Integer> headParts(bw renderer){
+        if(playerHeads==null){
+            playerHeads=new ArrayList<ps>();
+            try{
+                for(java.lang.reflect.Field field:renderer.getClass().getDeclaredFields()){
+                    if(field.getType()!=fh.class)continue;
+                    field.setAccessible(true);fh model=(fh)field.get(renderer);
+                    if(model!=null){playerHeads.add(model.a);playerHeads.add(model.b);}
+                }
+            }catch(Exception unavailable){System.err.println("BetaRT first-person body: the head stays visible: "+unavailable);}
+        }
+        java.util.Set<Integer> lists=new java.util.HashSet<Integer>();
+        for(ps part:playerHeads)if(part!=null&&part.o!=0)lists.add(part.o);
+        return lists;
+    }
     public static void entities(n renderer,bt position,yn frustum,float partial){
         Minecraft game=renderer.t;fd world=renderer.k;
         ll.a.a(world,renderer.l,game.q,game.i,partial);th.a.a(world,renderer.l,game.q,game.i,game.z,partial);
@@ -48,16 +65,37 @@ public final class DirectGameWorld {
         int radius=Math.max(2,Math.min(16,(256>>Math.max(0,Math.min(3,game.z.e)))/16));
         java.util.Set<sn> submitted=java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<sn,Boolean>());
         DirectTransforms.select(5888);DirectTransforms.push();DirectTransforms.loadIdentity();
+        // The settings menu's Debug switches: every entity, the living ones (ls), the dropped items (hl).
+        boolean dynamic=mcrtx.bridge.McrtxSettings.DYNAMIC_ENTITIES.on(),living=mcrtx.bridge.McrtxSettings.LIVING_ENTITIES.on(),items=mcrtx.bridge.McrtxSettings.ITEM_ENTITIES.on();
         try {
             ArrayList<Object> visible=new ArrayList<Object>(world.e);visible.addAll(world.o());
+            if(!dynamic)visible.clear();
             for(Object value:visible){
                 sn entity=(sn)value;
-                if(!submitted.add(entity)||entity==game.i&&!game.z.A&&!game.i.N())continue;
+                if(!living&&entity instanceof ls||!items&&entity instanceof hl)continue;
+                if(!submitted.add(entity))continue;
+                // The player's own body in first person (the settings menu): whole, or as OpenRemix's
+                // third-person player model, which reflection and bounce rays alone see.
+                int category=0;boolean body=false;
+                if(entity==game.i&&!game.z.A&&!game.i.N()){
+                    if(mcrtx.bridge.McrtxSettings.FIRST_PERSON_BODY.on())body=true;
+                    else if(mcrtx.bridge.McrtxSettings.PLAYER_SHADOWS.on())category=1<<18;
+                    else continue;
+                }
                 if(Math.abs(Math.floor(entity.aM/16)-Math.floor(originX/16))>radius||
                    Math.abs(Math.floor(entity.aO/16)-Math.floor(originZ/16))>radius||
                    !DirectSectionResidency.loaded(world,(int)Math.floor(entity.aM/16),(int)Math.floor(entity.aO/16)))continue;
                 DirectRenderer.beginEntity(entity,entity.a(position)&&(entity.bM||frustum.a(entity.aW)));
-                try{th.a.a(entity,partial);}finally{DirectRenderer.endEntity();}
+                DirectRenderer.category=category;
+                DirectTransforms.push();
+                if(body){
+                    DirectGameGeometry.unseen=headParts(th.a.a(entity));
+                    // The menu's eye in the body, up and forward: the body moves the other way.
+                    double yaw=Math.toRadians(entity.aU+(entity.aS-entity.aU)*partial);
+                    float forward=mcrtx.bridge.McrtxSettings.FIRST_PERSON_BODY_CAMERA_FORWARD.value(),height=mcrtx.bridge.McrtxSettings.FIRST_PERSON_BODY_CAMERA_HEIGHT.value();
+                    DirectTransforms.translate(Math.sin(yaw)*forward,-height,-Math.cos(yaw)*forward);
+                }
+                try{th.a.a(entity,partial);}finally{DirectGameGeometry.unseen=null;DirectTransforms.pop();DirectRenderer.endEntity();DirectRenderer.category=0;}
             }
             for(Object value:world.c){
                 ow tile=(ow)value;
@@ -70,16 +108,47 @@ public final class DirectGameWorld {
         }
     }
 
-    private static long atlasPbrRevision=-1;
+    private static long atlasPbrRevision=-1,atlasAnimation=-1;
+    static int atlasTexture(){return atlas;}
+    private static boolean animatedEmitter(int block){return block==10||block==11||block==90;}
+    /** A block's emission mask from its colour texture; whether the block emits. */
+    private static boolean emissionMask(int block){
+        int level=uu.s[block];if(uu.m[block]==null||level<=0)return false;
+        int color=(block==10||block==11)?lava:block==90?portal:atlas;
+        DirectTextures.Texture image=DirectTextures.pixels(color);
+        int[] mask=mcrtx.render.DirectEmission.mask(image,block);
+        if(emissionTextures[block]==0){
+            emissionTextures[block]=DirectTextures.allocate();
+            DirectTextures.pixels(emissionTextures[block]).dynamic=animatedEmitter(block);
+        }
+        if(!Arrays.equals(mask,emissionPixels[block])) {
+            DirectTextures.image(emissionTextures[block],mask,image.width,image.height,false,false);
+            emissionPixels[block]=mask;
+        }
+        return true;
+    }
     private static void materials(ji textures){
         int current=textures.b("/terrain.png");
         DirectTextures.Texture source=DirectTextures.pixels(current);
         if(atlas!=current){
             atlas=current;atlasRevision=-1;atlasPbrRevision=-1;
-            if(water==0){water=DirectTextures.allocate();lava=DirectTextures.allocate();portal=DirectTextures.allocate();}
+            if(water==0){
+                water=DirectTextures.allocate();lava=DirectTextures.allocate();portal=DirectTextures.allocate();grass=DirectTextures.allocate();
+                // Vanilla animates these every tick: their pixels are rewritten in place.
+                for(int id:new int[]{water,lava,portal})DirectTextures.pixels(id).dynamic=true;
+            }
         }
         DirectWaterNormal.animate();
-        if(atlasRevision==source.revision)return;atlasRevision=source.revision;
+        if(atlasRevision==source.revision){
+            // A tick animation alone (the atlas as uploaded is unchanged): new pixels
+            // for the textures drawn from it, and no material written.
+            if(atlasAnimation==source.animation)return;atlasAnimation=source.animation;
+            extract(source,water,205,206);extract(source,lava,237,238);extract(source,portal,14);
+            for(int block:new int[]{10,11,90})if(emissionTextures[block]!=0)emissionMask(block);
+            return;
+        }
+        atlasRevision=source.revision;atlasAnimation=source.animation;
+        extract(source,grass,0); // The ground under the NUMOS sky.
         extract(source,water,205,206);extract(source,lava,237,238);extract(source,portal,14);
         if(atlasPbrRevision!=source.pbrRevision) {
             atlasPbrRevision=source.pbrRevision;
@@ -93,15 +162,8 @@ public final class DirectGameWorld {
         DirectGameTextures.loaded(portal,textures,"/portal.png");
         for(int i=0;i<8;++i)DirectRenderer.writeMaterial(i+1,i==2?water:i==3?lava:i==5?portal:atlas);
         for(int block=0;block<uu.m.length&&block<256;++block) {
-            int level=uu.s[block];if(uu.m[block]==null||level<=0)continue;
-            int color=(block==10||block==11)?lava:block==90?portal:atlas;
-            DirectTextures.Texture image=DirectTextures.pixels(color);
-            int[] mask=mcrtx.render.DirectEmission.mask(image,block);
-            if(emissionTextures[block]==0)emissionTextures[block]=DirectTextures.allocate();
-            if(!Arrays.equals(mask,emissionPixels[block])) {
-                DirectTextures.image(emissionTextures[block],mask,image.width,image.height,false,false);
-                emissionPixels[block]=mask;
-            }
+            if(!emissionMask(block))continue;
+            int level=uu.s[block];
             for(int material=0;material<8;++material)
                 mcrtx.render.DirectEmission.writeMaterial(block,level,material,
                     material==2?water:material==3?lava:material==5?portal:atlas,emissionTextures[block]);
@@ -140,6 +202,39 @@ public final class DirectGameWorld {
                 points.add(x*40+tx*a+bx*b);points.add(y*40+by*b);points.add(z*40+tz*a+bz*b);points.add(0f);points.add(0f);}
         }
         float[] data=new float[points.size()];for(int i=0;i<data.length;++i)data[i]=points.get(i);stars=mesh(data);
+    }
+    private static final Object GROUND_OWNER=new Object();
+    private static DirectRenderer.Mesh ground;private static int groundHole,grass;
+    /**
+     * The NUMOS sky draws no planet below its horizon, and the world ends at the view distance:
+     * a traced plain at sea level from the edge of the loaded chunks to the horizon, lit and
+     * hazed as terrain is.
+     */
+    public static void ground(n renderer){
+        if(renderer.k.t.c)return;
+        int hole=Math.max(2,Math.min(16,(256>>Math.max(0,Math.min(3,renderer.t.z.e)))/16))*16+8;
+        if(ground==null||groundHole!=hole){
+            if(ground!=null)ground.dispose();
+            float far=65536;float[] v=new float[8*5];
+            for(int i=0;i<8;++i){float size=i<4?far:hole;v[i*5]=(i%4==0||i%4==3?-size:size);v[i*5+2]=(i%4<2?-size:size);
+                v[i*5+3]=v[i*5]+8;v[i*5+4]=v[i*5+2]+8;} // A grass tile a block, on the world's grid.
+            int[] indices=new int[24];
+            for(int i=0;i<4;++i){int next=(i+1)%4,at=i*6;
+                indices[at]=i;indices[at+1]=next;indices[at+2]=4+next;indices[at+3]=i;indices[at+4]=4+next;indices[at+5]=4+i;}
+            int[] colors=new int[8];Arrays.fill(colors,0xffffffff);
+            ground=new DirectRenderer.Mesh(v,colors,indices);groundHole=hole;
+        }
+        DirectRenderer.layer=0;DirectRenderer.cullEnabled=false;DirectRenderer.blendEnabled=false;
+        // Grass in the colour of the biome the camera is in, as the land around it is.
+        int previous=DirectRenderer.texture,tint=uu.m[2].b((xp)renderer.k,(int)Math.floor(originX),64,(int)Math.floor(originZ));
+        DirectRenderer.textureEnabled=grass!=0;DirectRenderer.texture=grass;
+        if(grass!=0)DirectRenderer.color((tint>>16&255)/255f,(tint>>8&255)/255f,(tint&255)/255f);else DirectRenderer.color(.26f,.33f,.19f);
+        DirectTransforms.select(5888);DirectTransforms.push();DirectTransforms.loadIdentity();
+        DirectTransforms.translate(Math.floor(originX/16)*16+8-DirectRenderer.floatingOrigin[0],63-DirectRenderer.floatingOrigin[1],
+            Math.floor(originZ/16)*16+8-DirectRenderer.floatingOrigin[2]);
+        DirectRenderer.beginEntity(GROUND_OWNER,true);
+        try{DirectRenderer.draw(ground,true,false,false);}finally{DirectRenderer.endEntity();DirectTransforms.pop();}
+        DirectRenderer.textureEnabled=true;DirectRenderer.texture=previous;DirectRenderer.cullEnabled=true;DirectRenderer.color=0xffffffff;
     }
     public static void environment(n renderer,float partial){
         boolean enabled=!renderer.k.t.c;

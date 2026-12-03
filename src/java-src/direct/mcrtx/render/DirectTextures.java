@@ -16,7 +16,12 @@ public final class DirectTextures {
         public String asset="";
         public boolean pbrLoaded;
         public boolean linear; // normal maps: uploaded as linear data, not sRGB
-        private boolean dirty = true, uploaded;
+        /** Pixels change often (an animation): the renderer rewrites them in place, its materials untouched. */
+        public boolean dynamic;
+        /** Counts animated() updates, which change the pixels here but not the uploaded image. */
+        public long animation;
+        private boolean dirty = true, uploaded, uploadedDynamic;
+        private int uploadedWidth, uploadedHeight;
     }
     private static final Map<Integer, Texture> images = new LinkedHashMap<Integer, Texture>();
     private static int next = 1;
@@ -51,23 +56,38 @@ public final class DirectTextures {
         if (w<=0 || h<=0 || w>16384 || h>16384 || (long)w*h>16777216 || argb.length<w*h)
             throw new IllegalArgumentException("Invalid texture dimensions");
         Texture image=pixels(id);
+        // A dynamic texture's new pixels alone: no new texture, so nothing for its materials to follow.
+        boolean inPlace=image.dynamic&&image.uploadedDynamic&&image.width==w&&image.height==h
+            &&image.filter==(blur?1:0)&&image.wrapU==(clamp?3:1)&&image.wrapV==image.wrapU;
         image.width=w; image.height=h; image.rgba=new byte[w*h*4];
         for (int i=0; i<w*h; ++i) {
             int c=argb[i]; image.rgba[i*4]=(byte)(c>>16); image.rgba[i*4+1]=(byte)(c>>8);
             image.rgba[i*4+2]=(byte)c; image.rgba[i*4+3]=(byte)(c>>>24);
         }
         image.filter=blur?1:0; image.wrapU=image.wrapV=clamp?3:1; image.dirty=true;
+        if(inPlace)return;
         ++image.revision;
         DirectRenderer.textureStateChanged(id);
     }
     public static void region(int id, int x, int y, int w, int h, byte[] rgba) {
+        Texture image=copy(id,x,y,w,h,rgba);
+        image.dirty=true;
+        ++image.revision;
+    }
+    /** Whether a resident section holds fire, whose faces sample the atlas's animated tiles (the renderer's report). */
+    public static volatile boolean fireResident;
+    /** A tick animation of a static texture: the pixels here only. The uploaded image keeps its
+     *  frame, and what shows the animation reads these pixels into a dynamic texture of its own. */
+    public static void animated(int id, int x, int y, int w, int h, byte[] rgba) {
+        ++copy(id,x,y,w,h,rgba).animation;
+    }
+    private static Texture copy(int id, int x, int y, int w, int h, byte[] rgba) {
         Texture image=pixels(id);
         if (x<0 || y<0 || w<0 || h<0 || x>image.width-w || y>image.height-h || (long)w*h*4>rgba.length)
             throw new IllegalArgumentException("Texture update out of bounds");
         for (int row=0; row<h; ++row)
             System.arraycopy(rgba,row*w*4,image.rgba,((y+row)*image.width+x)*4,w*4);
-        image.dirty=true;
-        ++image.revision;
+        return image;
     }
     public static void parameter(int target, int parameter, int value) {
         if (target!=3553) throw new IllegalArgumentException("Invalid texture target");
@@ -94,9 +114,15 @@ public final class DirectTextures {
     }
     private static void upload(Texture image) {
         if (!image.dirty) return;
-        int at=DirectRenderer.resources.command(image.linear?7:1);
-        DirectRenderer.resources.id(image.id); DirectRenderer.resources.integer(image.width); DirectRenderer.resources.integer(image.height);
+        // 9: a dynamic texture's pixels in place; 8: a dynamic texture; 7/1: a static one, linear or sRGB.
+        boolean update=image.dynamic&&image.uploadedDynamic&&image.width==image.uploadedWidth&&image.height==image.uploadedHeight;
+        int at=DirectRenderer.resources.command(update?9:image.dynamic?8:image.linear?7:1);
+        DirectRenderer.resources.id(image.id);
+        if(update){DirectRenderer.resources.integer(0);DirectRenderer.resources.integer(0);}
+        DirectRenderer.resources.integer(image.width); DirectRenderer.resources.integer(image.height);
+        if(!update&&image.dynamic)DirectRenderer.resources.integer(image.linear?1:0);
         DirectRenderer.resources.bytes(image.rgba); DirectRenderer.resources.end(at); image.dirty=false;image.uploaded=true;
+        image.uploadedDynamic=image.dynamic;image.uploadedWidth=image.width;image.uploadedHeight=image.height;
     }
     public static void flush() { for (Texture image:images.values()) upload(image); }
     public static void reset() { images.clear(); next=1; }

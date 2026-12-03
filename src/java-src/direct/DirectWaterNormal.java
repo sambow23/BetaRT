@@ -26,7 +26,7 @@ final class DirectWaterNormal {
         if(!path.equals(source)){source=path;frames=path.isEmpty()?null:load(path);shown=-1;}
         // No atlas (no map, one frame, or a format not read here): the map as it is.
         if(frames==null)return;
-        if(texture==0){texture=DirectTextures.allocate();DirectTextures.pixels(texture).linear=true;}
+        if(texture==0){texture=DirectTextures.allocate();DirectTextures.pixels(texture).linear=true;DirectTextures.pixels(texture).dynamic=true;}
         animate();
         DirectTextures.get(texture); // Uploaded ahead of the material that names it.
         image.pbr[0]="0x"+Long.toHexString(DirectTextures.pixels(texture).id);

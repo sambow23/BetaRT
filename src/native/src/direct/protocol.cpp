@@ -12,7 +12,7 @@ void validatePacket(const Bytes &packet, bool resources) {
     auto payload = stream.slice(size);
     if (++commands > 65536) throw std::invalid_argument("Too many submission commands");
     if (resources) {
-      if (op < Op::Texture || op > Op::LinearTexture || size < 8)
+      if (op < Op::Texture || op > Op::UpdateTexture || size < 8)
         throw std::invalid_argument("Invalid resource command");
       if (!payload.read<std::uint64_t>()) throw std::invalid_argument("Zero resource identifier");
       switch (op) {
@@ -22,6 +22,23 @@ void validatePacket(const Bytes &packet, bool resources) {
         if (!width || !height || width > 16384 || height > 16384 ||
             std::uint64_t(width) * height * 4 != payload.remaining())
           throw std::invalid_argument("Invalid texture payload");
+        payload.slice(payload.remaining());
+        break;
+      }
+      case Op::DynamicTexture: {
+        const auto width = payload.read<std::uint32_t>(), height = payload.read<std::uint32_t>();
+        if (payload.read<std::uint32_t>() > 1 || !width || !height || width > 16384 || height > 16384 ||
+            std::uint64_t(width) * height * 4 != payload.remaining())
+          throw std::invalid_argument("Invalid texture payload");
+        payload.slice(payload.remaining());
+        break;
+      }
+      case Op::UpdateTexture: {
+        const auto x = payload.read<std::uint32_t>(), y = payload.read<std::uint32_t>();
+        const auto width = payload.read<std::uint32_t>(), height = payload.read<std::uint32_t>();
+        if (!width || !height || x > 16384 || y > 16384 || width > 16384 - x || height > 16384 - y ||
+            std::uint64_t(width) * height * 4 != payload.remaining())
+          throw std::invalid_argument("Invalid texture update");
         payload.slice(payload.remaining());
         break;
       }
@@ -74,6 +91,9 @@ void validatePacket(const Bytes &packet, bool resources) {
         // category, double-sided, RGBA tint, alpha compare/reference,
         // blending enabled, source/destination Vulkan factors, vertex color enabled.
         for (int i = 0; i < 9; ++i) payload.read<std::uint32_t>();
+        // Sprite class of a raster-only draw: 0 none, 1 particle, 2 weather.
+        if (const auto sprite = payload.read<std::uint32_t>(); sprite > 2 || (sprite && classification != 2))
+          throw std::invalid_argument("Invalid sprite class");
         break;
       }
       case Op::Ui: {
@@ -98,6 +118,15 @@ void validatePacket(const Bytes &packet, bool resources) {
       case Op::Medium:
         if (payload.read<std::uint32_t>() > 1) throw std::invalid_argument("Invalid medium state");
         break;
+      case Op::Atmosphere: {
+        const auto mode = payload.read<std::uint32_t>();
+        if (mode != 0 && mode != 1 && mode != 3) throw std::invalid_argument("Invalid fog mode");
+        float v[9];
+        for (float &value : v) if ((value = payload.read<float>()) < 0) throw std::invalid_argument("Negative atmosphere value");
+        if (v[0] > 1 || v[1] > 1 || v[2] > 1 || v[6] > 1 || v[7] > 1 || v[8] > 1 || (mode == 3 && !(v[4] > v[3])))
+          throw std::invalid_argument("Invalid atmosphere state");
+        break;
+      }
       case Op::RasterState:
         if (payload.read<std::uint32_t>() > 1 || payload.read<std::uint32_t>() > 1 || payload.read<std::uint32_t>() > 7 || payload.read<std::uint32_t>() > 1)
           throw std::invalid_argument("Invalid depth state");

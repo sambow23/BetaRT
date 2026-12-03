@@ -29,6 +29,9 @@ struct TerrainTorch {
   std::uint32_t cell = 0;
   std::array<float, 3> position {}, radiance {};
   float radius = .08f;
+  // Blocks from the centre: nothing nearer shadows the light (its own head),
+  // and where its light ends (0: the runtime's local light range).
+  float clearance = .2f, range = 0;
   bool operator==(const TerrainTorch&) const = default;
 };
 std::vector<TerrainTorch> terrainTorches(const TerrainSectionData& section);
@@ -38,6 +41,8 @@ struct TerrainResult {
   std::array<ChunkGeometryBuild, 2> passes;
   std::array<std::size_t, 2> blockCounts {};
   std::vector<TerrainTorch> torches;
+  // The section holds fire, whose faces sample the atlas's animated tiles.
+  bool fire {false};
   std::size_t bytes {0};
   std::uint64_t workerNanos {0};
   bool failed {false};

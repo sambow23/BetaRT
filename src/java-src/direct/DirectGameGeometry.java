@@ -101,10 +101,15 @@ public final class DirectGameGeometry {
         int[] triangle=new int[indices.size()];for(int i=0;i<triangle.length;++i)triangle[i]=indices.get(i);
         part.o=nextModel++; models.put(part.o,new DirectRenderer.Mesh(vertices,colors,triangle).identifyPart(part)); part.n=true;
     }
+    /** Model parts the camera must not see while they are drawn (the head the eye is in): OpenRemix's
+     *  third-person player model, seen by reflection, bounce and (playerModelShadows) shadow rays. */
+    public static java.util.Set<Integer> unseen;
     public static void drawModel(int id) {
         DirectRenderer.Mesh mesh=models.get(id);
         if(mesh==null)throw new IllegalStateException("Unknown model " + id);
-        DirectRenderer.draw(mesh,true,false,true);
+        int category=DirectRenderer.category;
+        if(unseen!=null&&unseen.contains(id))DirectRenderer.category=category|1<<18;
+        try{DirectRenderer.draw(mesh,true,false,true);}finally{DirectRenderer.category=category;}
     }
     public static void invalidate(ps part) {
         DirectRenderer.Mesh mesh=models.remove(part.o);if(mesh!=null)mesh.dispose();part.n=false;part.o=0;

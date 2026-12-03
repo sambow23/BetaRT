@@ -67,19 +67,25 @@ int main() {
   };
   auto draw = [](std::uint64_t identity, std::uint32_t classification, std::uint32_t visible) {
     auto bytes = packet();
-    append(bytes, std::uint32_t(Op::Draw)); append(bytes, std::uint32_t(108));
+    append(bytes, std::uint32_t(Op::Draw)); append(bytes, std::uint32_t(112));
     append(bytes, std::uint64_t(1)); append(bytes, identity); append(bytes, classification); append(bytes, visible);
     for (int i = 0; i < 12; ++i) append(bytes, i % 5 == 0 ? 1.f : 0.f);
-    for (int i = 0; i < 9; ++i) append(bytes, std::uint32_t(0));
+    for (int i = 0; i < 10; ++i) append(bytes, std::uint32_t(0));
     return bytes;
   };
-  require(accepts(draw(17, 0, 0)) && accepts(draw(18, 1, 1)) && accepts(draw(0, 2, 1)), "Version 6 instance framing");
+  require(accepts(draw(17, 0, 0)) && accepts(draw(18, 1, 1)) && accepts(draw(0, 2, 1)), "Version 7 instance framing");
+  // The sprite class is the draw's last word: raster-only draws alone, 0..2.
+  auto sprite = [&](std::uint64_t identity, std::uint32_t classification, std::uint32_t value) {
+    auto bytes = draw(identity, classification, 1); std::memcpy(bytes.data() + bytes.size() - 4, &value, 4); return bytes;
+  };
+  require(accepts(sprite(0, 2, 1)) && accepts(sprite(0, 2, 2)), "Sprite class rejected");
+  require(!accepts(sprite(0, 2, 3)) && !accepts(sprite(18, 1, 1)), "Invalid sprite class accepted");
   require(!accepts(draw(0, 0, 1)) && !accepts(draw(0, 1, 1)) && !accepts(draw(18, 3, 1)) &&
           !accepts(draw(18, 1, 2)), "Malformed identities replaced an accepted frame");
   auto old = draw(18, 1, 1); old[4] = std::byte{1};
-  require(!accepts(old), "Version 1 client accepted by version 6 JNI");
-  old[4]=std::byte{2};require(!accepts(old), "Version 2 client accepted by version 6 JNI");
-  old[4]=std::byte{3};require(!accepts(old),"Version 3 material protocol accepted by version 6 JNI");
+  require(!accepts(old), "Version 1 client accepted by version 7 JNI");
+  old[4]=std::byte{2};require(!accepts(old), "Version 2 client accepted by version 7 JNI");
+  old[4]=std::byte{3};require(!accepts(old),"Version 3 material protocol accepted by version 7 JNI");
   auto material=packet();append(material,std::uint32_t(Op::Material));append(material,std::uint32_t(64));
   append(material,std::uint64_t(9));append(material,std::uint64_t(10));
   append(material,std::uint32_t(0));append(material,std::uint32_t(1));append(material,std::uint32_t(1));
@@ -137,5 +143,37 @@ int main() {
   };
   require(accepts(medium(0)) && accepts(medium(1)), "Camera medium rejected");
   require(!accepts(medium(2)), "Invalid camera medium accepted");
+  old[4]=std::byte{6};require(!accepts(old),"Version 6 client accepted by version 7 JNI");
+  // Dynamic textures: created with a flags word, rewritten in place by region.
+  auto texture = [](Op op, std::initializer_list<std::uint32_t> words, std::size_t pixels) {
+    auto bytes = packet(); append(bytes, std::uint32_t(op));
+    append(bytes, std::uint32_t(8 + words.size() * 4 + pixels)); append(bytes, std::uint64_t(5));
+    for (auto word : words) append(bytes, word);
+    bytes.insert(bytes.end(), pixels, std::byte{0x7f});
+    return bytes;
+  };
+  auto resourceAccepts = [](const Bytes &bytes) {
+    try { validatePacket(bytes, true); return true; }
+    catch (const std::invalid_argument &) { return false; }
+  };
+  require(resourceAccepts(texture(Op::DynamicTexture, {2, 1, 0}, 8)) &&
+          resourceAccepts(texture(Op::DynamicTexture, {1, 1, 1}, 4)), "Dynamic texture rejected");
+  require(!resourceAccepts(texture(Op::DynamicTexture, {1, 1, 2}, 4)) &&
+          !resourceAccepts(texture(Op::DynamicTexture, {2, 1, 0}, 4)), "Malformed dynamic texture accepted");
+  require(resourceAccepts(texture(Op::UpdateTexture, {3, 4, 2, 1}, 8)), "Texture update rejected");
+  require(!resourceAccepts(texture(Op::UpdateTexture, {0, 0, 2, 1}, 4)) &&
+          !resourceAccepts(texture(Op::UpdateTexture, {16384, 0, 1, 1}, 4)) &&
+          !resourceAccepts(texture(Op::UpdateTexture, {0, 0, 0, 1}, 0)), "Malformed texture update accepted");
+  auto atmosphere = [](std::uint32_t mode, float red, float start, float end) {
+    auto bytes = packet(); append(bytes, std::uint32_t(Op::Atmosphere)); append(bytes, std::uint32_t(40));
+    append(bytes, mode);
+    for (float value : {red, .5f, .5f, start, end, .1f, .25f, 0.f, 0.f}) append(bytes, value);
+    return bytes;
+  };
+  require(accepts(atmosphere(0, 0, 0, 0)) && accepts(atmosphere(1, 1, 0, 0)) && accepts(atmosphere(3, .5f, 16, 64)),
+          "Atmosphere rejected");
+  auto shortAtmosphere = atmosphere(3, .5f, 16, 64); shortAtmosphere.pop_back();
+  require(!accepts(atmosphere(2, 0, 0, 0)) && !accepts(atmosphere(4, 0, 0, 0)) && !accepts(atmosphere(1, 1.5f, 0, 0)) &&
+          !accepts(atmosphere(3, .5f, 64, 64)) && !accepts(shortAtmosphere), "Invalid atmosphere accepted");
   std::cout << "Direct mailbox and protocol tests passed\n";
 }

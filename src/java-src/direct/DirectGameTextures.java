@@ -28,8 +28,15 @@ public final class DirectGameTextures {
             aw effect=(aw)entry;
             effect.c=false; // Anaglyph lighting/color conversion is not part of the unlit backend.
             effect.a();effect.a(manager);
-            for(int x=0;x<effect.e;++x)for(int y=0;y<effect.e;++y)
-                DirectTextures.region(DirectRenderer.texture,effect.b%16*16+x*16,effect.b/16*16+y*16,16,16,effect.a);
+            // The terrain atlas is not uploaded again for an animation: water, lava and the portal
+            // are drawn from textures of their own (DirectGameWorld.materials). Fire alone samples
+            // the atlas's animated tiles (31, 47), and it is while a resident section holds some.
+            boolean local=DirectRenderer.texture==DirectGameWorld.atlasTexture()
+                &&!(DirectTextures.fireResident&&(effect.b==31||effect.b==47));
+            for(int x=0;x<effect.e;++x)for(int y=0;y<effect.e;++y) {
+                if(local)DirectTextures.animated(DirectRenderer.texture,effect.b%16*16+x*16,effect.b/16*16+y*16,16,16,effect.a);
+                else DirectTextures.region(DirectRenderer.texture,effect.b%16*16+x*16,effect.b/16*16+y*16,16,16,effect.a);
+            }
             if(effect.d>0)DirectTextures.region(effect.d,0,0,16,16,effect.a);
         }
         DirectRenderer.texture=previous;

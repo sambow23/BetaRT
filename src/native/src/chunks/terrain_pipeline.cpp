@@ -56,8 +56,9 @@ const TerrainSectionData* TerrainInputs::neighbor(int x, int y, int z) const {
   return sections[dx + 3 * dz + 9 * dy].get();
 }
 
-// Flame tips match remix_block_geometry_fixtures.cpp. Keep the virtual sphere
-// above the opaque cap, including wall-mounted torches, to avoid self-shadowing.
+// Flame tips match remix_block_geometry_fixtures.cpp. The sphere sits in the
+// torch's head, wall-mounted ones included: its shadow clearance (0.2, less
+// than the 0.25 to a wall torch's wall) keeps the head from shadowing it.
 std::vector<TerrainTorch> terrainTorches(const TerrainSectionData& section) {
   std::vector<TerrainTorch> result;
   for (unsigned i = 0; i < section.cells.size(); ++i) {
@@ -66,7 +67,7 @@ std::vector<TerrainTorch> terrainTorches(const TerrainSectionData& section) {
       continue;
     TerrainTorch torch;
     torch.cell = i;
-    torch.position = {float(i % 16) + .5f, float(i / 256) + .745f, float((i / 16) % 16) + .5f};
+    torch.position = {float(i % 16) + .5f, float(i / 256) + .5625f, float((i / 16) % 16) + .5f};
     if (cell.blockMetadata >= 1 && cell.blockMetadata <= 4) {
       torch.position[1] += .2f;
       if (cell.blockMetadata <= 2) torch.position[0] += cell.blockMetadata == 1 ? -.25f : .25f;
@@ -77,6 +78,8 @@ std::vector<TerrainTorch> terrainTorches(const TerrainSectionData& section) {
     // retains its slot, allowing a power-only BVH refit when it switches on.
     if (cell.blockId == 50) torch.radiance = {200.f, 110.f, 44.f};
     if (cell.blockId == 76) torch.radiance = {40.f, 1.f, .4f};
+    // Vanilla's redstone torch lights 7 blocks, half a torch's reach.
+    if (cell.blockId != 50) torch.range = 8;
     result.push_back(torch);
   }
   return result;
@@ -90,6 +93,8 @@ TerrainResult buildTerrainGeometry(TerrainInputs inputs) {
   result.bytes = sizeof(TerrainResult) + sizeof(TerrainSectionData);
   try {
     result.torches = terrainTorches(*result.inputs.sections[13]);
+    for (const auto& cell : result.inputs.sections[13]->cells)
+      if (cell.blockId == 51) { result.fire = true; break; }
     result.bytes += result.torches.capacity() * sizeof(TerrainTorch);
     for (int pass = 0; pass < 2; ++pass) {
       emitTerrainGeometry(result.inputs, pass, result.passes[pass]);

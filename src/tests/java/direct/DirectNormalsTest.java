@@ -61,7 +61,7 @@ public final class DirectNormalsTest {
         for (float value : model) frame.number(value);
         frame.integer(0); frame.integer(1); frame.integer(0xffffffff);
         frame.integer(7); frame.integer(0); frame.integer(0);
-        frame.integer(6); frame.integer(7); frame.integer(0);
+        frame.integer(6); frame.integer(7); frame.integer(0); frame.integer(0);
         frame.end(at);
         return frame;
     }

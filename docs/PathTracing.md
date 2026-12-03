@@ -30,9 +30,9 @@ environment. The runtime menu also permits switching at a completed native frame
 | --- | --- | --- |
 | `MCRTX_RENDER_BACKEND` | `raster`, `pathtrace` | `raster` |
 | `MCRTX_PT_SAMPLES` | 1–16 | 1 |
-| `MCRTX_PT_BOUNCES` | 0–4 maximum indirect bounces per sample | 2 |
-| `MCRTX_PT_RUSSIAN_ROULETTE` | 0/1 or false/true; adaptive indirect termination | 0 |
-| `MCRTX_PT_ROULETTE_MIN_BOUNCES` | 1–4 completed bounces before adaptive termination | 1 |
+| `MCRTX_PT_BOUNCES` | 0–16 maximum indirect bounces per sample | 16 |
+| `MCRTX_PT_RUSSIAN_ROULETTE` | 0/1 or false/true; adaptive indirect termination | 1 |
+| `MCRTX_PT_ROULETTE_MIN_BOUNCES` | 1–16 completed bounces before adaptive termination | 1 |
 | `MCRTX_PT_DENOISER` | `off`, `reblur-sh` | `reblur-sh` |
 | `MCRTX_PT_SIGMA` | 0/1 or false/true | 1 |
 | `MCRTX_PT_SUN_DIAMETER` | -1 inherit, 0–10 degrees override | -1 (game: 0.533) |
@@ -41,19 +41,17 @@ environment. The runtime menu also permits switching at a completed native frame
 | `MCRTX_PT_DLSS_QUALITY` | native-aa, quality, balanced, performance, ultra-performance | quality |
 | `MCRTX_PT_DLSS_RR` | 0 or 1 | 1 |
 | `MCRTX_PT_LOCAL_LIGHTS` | 0/1 or false/true | 1 |
-| `MCRTX_PT_TORCH_SAMPLER` | `lightbvh`, `rtxdi` (experimental) | `lightbvh` |
-| `MCRTX_PT_RTXDI_PROPOSAL` | `lightbvh`, `regir` | `lightbvh` |
-| `MCRTX_PT_RTXDI_CANDIDATES` | 1–32 primary candidates | 4 |
-| `MCRTX_PT_RTXDI_SECONDARY_CANDIDATES` | 1–32 fresh candidates at other hits | 4 |
-| `MCRTX_PT_RTXDI_TEMPORAL_REUSE` | 0 or 1 | 1 |
-| `MCRTX_PT_RTXDI_SPATIAL_SAMPLES` | 0–8 | 2 |
-| `MCRTX_PT_RTXDI_HISTORY_LENGTH` | 1–32 | 4 |
-| `MCRTX_PT_LOCAL_SAMPLES` | 1–16 primary local samples | 2 |
+| `MCRTX_PT_RESTIR_CANDIDATES` | 1–32 initial light-tree candidates per pixel | 32 |
+| `MCRTX_PT_RESTIR_SPATIAL_SAMPLES` | 0–8 | 1 |
+| `MCRTX_PT_RESTIR_TEMPORAL_HISTORY` | 0–64 frames | 20 |
+| `MCRTX_PT_SOFT_SPHERE_LIGHTS` | 0/1; torches light as a game's point lights do (BetaRT default, a saved profile wins) | 1 |
+| `MCRTX_PT_OPACITY_MICROMAPS` | 0/1; opacity micromaps for alpha-tested terrain (unmeasured here) | 0 |
+| `MCRTX_PT_LOCAL_SAMPLES` | 1–16 primary local samples | 1 |
 | `MCRTX_PT_LOCAL_DIRECT_CLAMP` | finite 0–1,000,000 outgoing linear luminance; 0 disables | 0 |
 | `MCRTX_PT_INDIRECT_CLAMP` | finite 0–1,000,000 outgoing linear luminance; 0 disables | 0 |
-| `MCRTX_PT_LOCAL_FIREFLY_FILTER` | 0/1 or false/true; PBR REBLUR pre-blur experiment | 0 |
+| `MCRTX_PT_LOCAL_FIREFLY_FILTER` | 0/1 or false/true; PBR REBLUR pre-blur | 1 |
 | `MCRTX_PT_LOCAL_DENOISER` | 0/1 or false/true (with REBLUR enabled) | 1 |
-| `MCRTX_PT_SEPARATE_LOCAL_LIGHTING` | 0 inline combined, 1 separate families/shared budget, 2 separate families/per-family budget, 3 combined in a separate pass | 0 |
+| `MCRTX_PT_SEPARATE_LOCAL_LIGHTING` | 0 inline combined, 1 separate families/shared budget, 2 separate families/per-family budget, 3 combined in a separate pass | 3 |
 | `MCRTX_PT_LOCAL_INTENSITY` | 0–100 radiance multiplier | 1 |
 | `MCRTX_PT_SHARC` | 0/1 or false/true | 1 |
 | `MCRTX_PT_SKY` | 0 or 1 | 1 |
@@ -62,14 +60,13 @@ environment. The runtime menu also permits switching at a completed native frame
 | `MCRTX_PT_FORCE_REBUILD` | Same booleans; dynamic TLAS profiling | 0 |
 | `MCRTX_PT_PROFILE` | Path to per-presentation CSV, overwritten on launch | disabled |
 
-The optional torch sampler uses NVIDIA RTXDI for ReSTIR DI. The runtime menu shows the requested
-and active backend, any fallback reason, and a collapsed **ReSTIR DI settings** group.
-`MCRTX_PT_RTXDI=0/1` (or false/true) remains an alias; an explicit
-`MCRTX_PT_TORCH_SAMPLER` takes precedence. RTXDI preserves the explicit local sample
-budget, suspends adaptive local sampling and experimental PBR reuse, and leaves
-emissives on LightBVH. Backend and estimator changes clear lighting histories,
-progressive accumulation, and SHARC. No JNI protocol or public ABI changes are needed.
-See [ReSTIR DI details](../../openremix/docs/features/restir-di.md).
+OpenRemix no longer has the RTXDI torch sampler or its settings: `MCRTX_PT_TORCH_SAMPLER`,
+`MCRTX_PT_RTXDI`, `MCRTX_PT_RTXDI_*`, `MCRTX_PT_EMISSIVE_SAMPLER`, `MCRTX_PT_EMISSIVE_DOWNSCALE`,
+`MCRTX_PT_LIGHT_CANDIDATES` and `MCRTX_PT_INDIRECT_SAMPLING` are not read. Its own ReSTIR
+is tuned with the `MCRTX_PT_RESTIR_*` variables above and the runtime menu. A variable the
+runtime refuses is reported on stderr and skipped. The OpenRemix feature documents this file
+links under `openremix/docs/features/` (SIGMA, ReSTIR DI, local lights, SHARC) and
+`openremix/docs/path-tracing.md` were removed from that repository.
 
 The runtime menu exposes **Maximum indirect bounces**, **Adaptive indirect termination**, and
 **Bounces before adaptive termination**. Leave adaptation off for the existing

@@ -30,6 +30,8 @@ public final class Display {
         if(data.length<9)throw new IllegalStateException("Invalid native input packet");
         logicalWidth=Math.max(1,data[0]);logicalHeight=Math.max(1,data[1]);
         width=Math.max(1,data[2]);height=Math.max(1,data[3]);focused=data[4]!=0;closed=data[5]!=0;
+        mcrtx.render.DirectTextures.fireResident=(data[7]&8)!=0;
+        mcrtx.render.DirectRenderer.numosSky=(data[7]&16)!=0;
         if(data[8]!=(data.length-9)/8)throw new IllegalStateException("Truncated native input packet");
         for(int at=9;at<data.length;at+=8){
             int type=data[at];
