@@ -113,6 +113,13 @@ struct Vr::Impl {
   XrAction primary = XR_NULL_HANDLE, secondary = XR_NULL_HANDLE, stickClick = XR_NULL_HANDLE, menu = XR_NULL_HANDLE;
   std::array<XrPath, 2> hands{};       // /user/hand/left, right
   std::array<XrSpace, 2> aimSpaces{};  // in `space`
+  XrAction gripPose = XR_NULL_HANDLE;
+  std::array<XrSpace, 2> gripSpaces{};
+  // The hands' grips this frame (in `space`), and the eye of the last world camera.
+  std::array<bool, 2> gripValid{};
+  std::array<Vec3, 2> gripPosition{};
+  std::array<Quat, 2> gripOrientation{};
+  Vec3 eye{};
 
   bool active = false;
   // The head this frame (in `space`), and the yaw-only reference it is relative to.
@@ -203,6 +210,7 @@ struct Vr::Impl {
     std::snprintf(setInfo.localizedActionSetName, sizeof(setInfo.localizedActionSetName), "BetaRT");
     if (XR_FAILED(xrCreateActionSet(instance, &setInfo, &set))) return false;
     aim = action("aim", "Aim", XR_ACTION_TYPE_POSE_INPUT);
+    gripPose = action("grip_pose", "Hand", XR_ACTION_TYPE_POSE_INPUT);
     stick = action("stick", "Move and turn", XR_ACTION_TYPE_VECTOR2F_INPUT);
     trigger = action("trigger", "Attack and use", XR_ACTION_TYPE_FLOAT_INPUT);
     grip = action("grip", "Grip", XR_ACTION_TYPE_FLOAT_INPUT);
@@ -225,25 +233,25 @@ struct Vr::Impl {
       return all;
     };
     profile("/interaction_profiles/oculus/touch_controller",
-            join({both(aim, "input/aim/pose"), both(stick, "input/thumbstick"), both(trigger, "input/trigger/value"),
+            join({both(aim, "input/aim/pose"), both(gripPose, "input/grip/pose"), both(stick, "input/thumbstick"), both(trigger, "input/trigger/value"),
                   both(grip, "input/squeeze/value"), both(stickClick, "input/thumbstick/click"),
                   {{primary, "/user/hand/right/input/a/click"}, {primary, "/user/hand/left/input/x/click"},
                    {secondary, "/user/hand/right/input/b/click"}, {secondary, "/user/hand/left/input/y/click"},
                    {menu, "/user/hand/left/input/menu/click"}}}));
     profile("/interaction_profiles/valve/index_controller",
-            join({both(aim, "input/aim/pose"), both(stick, "input/thumbstick"), both(trigger, "input/trigger/value"),
+            join({both(aim, "input/aim/pose"), both(gripPose, "input/grip/pose"), both(stick, "input/thumbstick"), both(trigger, "input/trigger/value"),
                   both(grip, "input/squeeze/value"), both(stickClick, "input/thumbstick/click"),
                   both(primary, "input/a/click"), both(secondary, "input/b/click")}));
     profile("/interaction_profiles/htc/vive_controller",
-            join({both(aim, "input/aim/pose"), both(stick, "input/trackpad"), both(trigger, "input/trigger/value"),
+            join({both(aim, "input/aim/pose"), both(gripPose, "input/grip/pose"), both(stick, "input/trackpad"), both(trigger, "input/trigger/value"),
                   both(grip, "input/squeeze/click"), both(stickClick, "input/trackpad/click"),
                   {{menu, "/user/hand/left/input/menu/click"}, {primary, "/user/hand/right/input/menu/click"}}}));
     profile("/interaction_profiles/microsoft/motion_controller",
-            join({both(aim, "input/aim/pose"), both(stick, "input/thumbstick"), both(trigger, "input/trigger/value"),
+            join({both(aim, "input/aim/pose"), both(gripPose, "input/grip/pose"), both(stick, "input/thumbstick"), both(trigger, "input/trigger/value"),
                   both(grip, "input/squeeze/click"), both(stickClick, "input/thumbstick/click"),
                   {{menu, "/user/hand/left/input/menu/click"}, {primary, "/user/hand/right/input/menu/click"}}}));
     profile("/interaction_profiles/khr/simple_controller",
-            join({both(aim, "input/aim/pose"), both(trigger, "input/select/click"),
+            join({both(aim, "input/aim/pose"), both(gripPose, "input/grip/pose"), both(trigger, "input/select/click"),
                   {{menu, "/user/hand/left/input/menu/click"}, {primary, "/user/hand/right/input/menu/click"}}}));
     XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO, nullptr};
     attach.countActionSets = 1;
@@ -259,11 +267,17 @@ struct Vr::Impl {
       info.subactionPath = hands[hand];
       info.poseInActionSpace.orientation.w = 1;
       xrCreateActionSpace(session, &info, &aimSpaces[hand]);
+      info.action = gripPose;
+      xrCreateActionSpace(session, &info, &gripSpaces[hand]);
     }
     return true;
   }
 
   void destroy() {
+    for (auto &s : gripSpaces) {
+      if (s && xrDestroySpace) xrDestroySpace(s);
+      s = XR_NULL_HANDLE;
+    }
     for (auto &s : aimSpaces) {
       if (s && xrDestroySpace) xrDestroySpace(s);
       s = XR_NULL_HANDLE;
@@ -385,6 +399,19 @@ void Vr::beginFrame() {
 
   // The right controller's aim in the world, as Minecraft's yaw and pitch
   // (its look vector is -sin(yaw)cos(pitch), -sin(pitch), cos(yaw)cos(pitch)).
+  // Both grips: where the hands (the view model) are drawn.
+  for (int hand = 0; hand < 2; ++hand) {
+    XrSpaceLocation location{XR_TYPE_SPACE_LOCATION, nullptr};
+    const bool located = v.gripSpaces[hand] &&
+                         XR_SUCCEEDED(v.xrLocateSpace(v.gripSpaces[hand], v.space, frame.displayTime, &location));
+    const XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    v.gripValid[hand] = located && (location.locationFlags & valid) == valid;
+    if (v.gripValid[hand]) {
+      const auto &o = location.pose.orientation;
+      v.gripPosition[hand] = {location.pose.position.x, location.pose.position.y, location.pose.position.z};
+      v.gripOrientation[hand] = normalized({o.x, o.y, o.z, o.w});
+    }
+  }
   if (v.haveReference && v.aimSpaces[1]) {
     XrSpaceLocation location{XR_TYPE_SPACE_LOCATION, nullptr};
     if (XR_SUCCEEDED(v.xrLocateSpace(v.aimSpaces[1], v.space, frame.displayTime, &location)) &&
@@ -415,6 +442,7 @@ void Vr::composeView(float view[4][4], bool translate) {
     v.bodyYaw = std::atan2(view[0][2], view[2][2]); // forward (-R[2][0], ., -R[2][2]): atan2(-fx, -fz)
     v.haveBody = true;
   }
+  if (translate) v.eye = eye;
   Vec3 offset;
   Quat rotation;
   v.toWorld(v.headPosition, v.headOrientation, offset, rotation);
@@ -429,6 +457,22 @@ void Vr::composeView(float view[4][4], bool translate) {
       view[3][r] = -(axes[r][0] * position[0] + axes[r][1] * position[1] + axes[r][2] * position[2]);
   view[0][3] = view[1][3] = view[2][3] = 0;
   view[3][3] = 1;
+}
+
+bool Vr::hand(int hand, float world[4][4]) const {
+  const auto &v = *m;
+  if (!v.active || !v.haveReference || !v.haveBody || hand < 0 || hand > 1 || !v.gripValid[hand]) return false;
+  Vec3 offset;
+  Quat rotation;
+  v.toWorld(v.gripPosition[hand], v.gripOrientation[hand], offset, rotation);
+  const Vec3 axes[3] = {rotate(rotation, {1, 0, 0}), rotate(rotation, {0, 1, 0}), rotate(rotation, {0, 0, 1})};
+  for (int c = 0; c < 3; ++c) {
+    for (int r = 0; r < 3; ++r) world[c][r] = axes[c][r];
+    world[c][3] = 0;
+  }
+  for (int r = 0; r < 3; ++r) world[3][r] = v.eye[r] + offset[r];
+  world[3][3] = 1;
+  return true;
 }
 
 VrInput Vr::input() const {
@@ -448,5 +492,6 @@ bool Vr::active() const { return false; }
 void Vr::beginFrame() {}
 void Vr::composeView(float[4][4], bool) {}
 VrInput Vr::input() const { return {}; }
+bool Vr::hand(int, float[4][4]) const { return false; }
 } // namespace mcrtx::direct
 #endif

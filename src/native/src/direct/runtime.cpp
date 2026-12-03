@@ -1009,6 +1009,7 @@ void Runtime::framePacket(const Bytes &bytes) {
       for (auto &column : info.view) for (float &v : column) v = data.read<float>();
       for (auto &column : info.projection) for (float &v : column) v = data.read<float>();
       if (info.type == REMIXAPI_CAMERA_TYPE_WORLD) std::memcpy(m_projection.data(), info.projection, sizeof(info.projection));
+      if (info.type == REMIXAPI_CAMERA_TYPE_VIEW_MODEL) std::memcpy(m_viewModelView, info.view, sizeof(info.view));
       remixapi_CameraTemporalEXT temporal = {};
       temporal.sType = REMIXAPI_STRUCT_TYPE_CAMERA_TEMPORAL_EXT;
       temporal.worldEpoch = data.read<std::uint64_t>();
@@ -1083,6 +1084,31 @@ void Runtime::framePacket(const Bytes &bytes) {
       for (auto &row : info.transform.matrix) for (float &v : row) v = data.read<float>();
       info.categoryFlags = data.read<std::uint32_t>();
       info.doubleSided = data.read<std::uint32_t>();
+      // VR: the view model (the hand and what it holds) in the world at the right
+      // controller's grip: vanilla's hold point in front of the eye (where it puts a
+      // held item, 0.56 right, 0.52 down, 0.72 ahead) at the grip, its animations
+      // (swing, equip) about it. A world instance from then on.
+      float hand[4][4];
+      if (m_vr.active() && (info.categoryFlags & REMIXAPI_INSTANCE_CATEGORY_BIT_VIEW_MODEL) && m_vr.hand(1, hand)) {
+        float model[4][4] = {}, anchored[4][4] = {}, viewed[4][4] = {}, world[4][4] = {};
+        for (int c = 0; c < 4; ++c)
+          for (int r = 0; r < 4; ++r) model[c][r] = r < 3 ? info.transform.matrix[r][c] : (c == 3 ? 1.f : 0.f);
+        const auto multiply = [](const float a[4][4], const float b[4][4], float out[4][4]) {
+          for (int c = 0; c < 4; ++c)
+            for (int r = 0; r < 4; ++r) {
+              float sum = 0;
+              for (int k = 0; k < 4; ++k) sum += a[k][r] * b[c][k];
+              out[c][r] = sum;
+            }
+        };
+        const float anchor[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {-.56f, .52f, .72f, 1}};
+        multiply(m_viewModelView, model, viewed);
+        multiply(anchor, viewed, anchored);
+        multiply(hand, anchored, world);
+        for (int r = 0; r < 3; ++r)
+          for (int c = 0; c < 4; ++c) info.transform.matrix[r][c] = world[c][r];
+        info.categoryFlags &= ~uint32_t(REMIXAPI_INSTANCE_CATEGORY_BIT_VIEW_MODEL);
+      }
       remixapi_InstanceInfoBlendEXT blend = {};
       blend.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BLEND_EXT;
       blend.pNext = &identity;

@@ -57,6 +57,9 @@ public:
   // head; `translate` false keeps the view's position (the sky's).
   void composeView(float view[4][4], bool translate);
   VrInput input() const;
+  // A hand's grip in the world (column-major, camera axes: -z forward along the
+  // hand), from the last composed world camera; false when it is not tracked.
+  bool hand(int hand, float world[4][4]) const;
 
 private:
   struct Impl;

@@ -47,7 +47,8 @@ public final class Display {
     public static void update(){DirectRenderer.present();poll();}
 
     public static void swapBuffers(){DirectRenderer.present();}
-    public static boolean isActive(){return created&&focused;}
+    // VR: the headset has the player's attention, not the window (vanilla pauses an inactive one).
+    public static boolean isActive(){return created&&(focused||mcrtx.bridge.VrController.active());}
     public static boolean isCloseRequested(){return closed;}
     public static DisplayMode getDisplayMode(){return new DisplayMode(width,height);}
     public static DisplayMode getDesktopDisplayMode(){return new DisplayMode(width,height);}
