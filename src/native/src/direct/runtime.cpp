@@ -348,6 +348,8 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
 #if defined(_WIN32)
     adoptWindow(width, height);
 #endif
+    // With the runtime's XR session (rtx.native.xr.enable): the head and controllers.
+    if (m_vr.start(m_library)) std::fprintf(stderr, "[mcrtx] VR mode\n");
     const auto translucentWater = detail::readEnvironmentVariable("MCRTX_WATER_TRANSLUCENT");
     m_translucentWater = translucentWater.empty() || detail::isTruthyEnvValue(translucentWater.c_str());
     m_underwaterColor = kUnderwaterTransmittance;
@@ -586,7 +588,9 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
 #endif
       const bool temporal = denoising.redrawRequested != 0 || lightingRedraw;
       if (state.minimized || !state.drawableWidth || !state.drawableHeight) continue;
-      if (m_lastFrame && (m_pendingSequence != m_lastSequence || terrainChanged || redraw || accumulation || tracing.redrawRequested || temporal)) {        MCRTX_PERF_CPU_SCOPE(perf::Side::Native, "direct.frame");
+      // VR redraws every headset frame: the head moves the camera (beginFrame paces it).
+      if (m_lastFrame && (m_vr.active() || m_pendingSequence != m_lastSequence || terrainChanged || redraw || accumulation || tracing.redrawRequested || temporal)) {
+        m_vr.beginFrame();        MCRTX_PERF_CPU_SCOPE(perf::Side::Native, "direct.frame");
         framePacket(*m_lastFrame);
         drawTerrain();
         check(m_api.DrawLightInstance(m_daylight));
@@ -728,6 +732,7 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
   m_running = false;
   m_mailbox.stop();
   m_terrain.clear();
+  m_vr.stop();
   if (m_library) remixapi_lib_shutdownAndUnloadRemixDll(&m_api, m_library);
   m_library = nullptr;
   m_api = {};
@@ -1016,6 +1021,9 @@ void Runtime::framePacket(const Bytes &bytes) {
         check(m_api.UpdateLightDefinition(m_daylight,&sunlight));
       }
       info.pNext = &temporal;
+      // VR: the world camera at the head; the sky turns with it.
+      if (m_vr.active() && (info.type == REMIXAPI_CAMERA_TYPE_WORLD || info.type == REMIXAPI_CAMERA_TYPE_SKY))
+        m_vr.composeView(info.view, info.type == REMIXAPI_CAMERA_TYPE_WORLD);
       check(m_api.SetupCamera(&info));
       break;
     }

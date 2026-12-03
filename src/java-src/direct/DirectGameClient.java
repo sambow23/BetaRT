@@ -35,7 +35,7 @@ public final class DirectGameClient {
         game.J=false;
         try{game.d();}catch(Throwable cleanup){cleanup.printStackTrace();Display.destroy();}
     }
-    public static void started(Minecraft game){metricsAt=0;frameRates="Direct Remix";DirectGameWorld.reset();DirectGameOverlays.reset();game.m=null;game.z.g=false;game.z.k=false;screen(game);McrtxSettingsCategories.applySavedSettings();}
+    public static void started(Minecraft game){mcrtx.bridge.VrController.game=game;metricsAt=0;frameRates="Direct Remix";DirectGameWorld.reset();DirectGameOverlays.reset();game.m=null;game.z.g=false;game.z.k=false;screen(game);McrtxSettingsCategories.applySavedSettings();}
     public static void screen(Minecraft game){DirectBridge.control(3,game.r!=null?1:0,0,0,null);}
     public static void begin(px renderer){
         Minecraft game=renderer.j;Display.poll();frameRates(game);
@@ -89,6 +89,7 @@ public final class DirectGameClient {
     private static float clamp(float value){return value>=0?Math.min(1,value):0;}
     public static void world(px renderer,float partial,long deadline){
         Minecraft game=renderer.j;if(game.i==null)game.i=game.h;
+        mcrtx.bridge.VrController.aim(game); // VR: the right controller aims the picking below.
         renderer.a(partial); // Ray picking remains gameplay-owned.
         ls camera=game.i;
         DirectGameWorld.originX=camera.bl+(camera.aM-camera.bl)*partial;

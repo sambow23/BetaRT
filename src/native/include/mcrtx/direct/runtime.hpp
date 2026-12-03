@@ -1,6 +1,7 @@
 #pragma once
 #include "mcrtx/direct/protocol.hpp"
 #include "mcrtx/chunks/terrain_pipeline.hpp"
+#include "mcrtx/direct/vr.hpp"
 #include <remix/remix_native_ext.h>
 #if MCRTX_HAS_SKY
 #include <remix/remix_sky_ext.h>
@@ -25,6 +26,8 @@ public:
   std::vector<std::uint32_t> poll(unsigned maxEvents);
   TerrainPipeline &terrain() { return m_terrain; }
   std::array<std::uint64_t, 4> counts() const;
+  // The controllers, latest frame's (VR through OpenRemix's XR session).
+  VrInput vrInput() const { return m_vr.input(); }
 private:
   void run(std::filesystem::path library, unsigned width, unsigned height);
   void resourcePacket(const Bytes &bytes);
@@ -112,6 +115,7 @@ private:
   PFN_remixapi_DrawSceneInstancesEXT m_drawRetained = nullptr;
 #endif
   bool m_useRetained = false;
+  Vr m_vr;
   // Textures whose pixels are rewritten in place (Op::UpdateTexture). Without
   // the runtime's export an update recreates the texture, as before.
   struct DynamicTexture { std::uint32_t width = 0, height = 0; remixapi_Format format {}; bool dynamic = false; };

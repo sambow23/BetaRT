@@ -45,6 +45,7 @@ public final class Display {
         }
     }
     public static void update(){DirectRenderer.present();poll();}
+
     public static void swapBuffers(){DirectRenderer.present();}
     public static boolean isActive(){return created&&focused;}
     public static boolean isCloseRequested(){return closed;}

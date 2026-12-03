@@ -1,0 +1,108 @@
+package mcrtx.bridge;
+
+import net.minecraft.client.Minecraft;
+import org.lwjgl.input.Keyboard;
+import org.lwjgl.input.Mouse;
+
+/**
+ * VR controllers as the game's own input (native vr.cpp, through OpenRemix's XR session).
+ *
+ * The headset places the camera natively; here the controllers become what the game already
+ * reads: key and mouse button events through the input shims, and the right controller's aim
+ * as the player's yaw and pitch (block picking, attacking, placing, walking direction).
+ *
+ * Left stick: walk (W A S D). Right stick: left/right turns (native), up/down the hotbar.
+ * Right trigger: attack and mine. Left trigger or right grip: use and place.
+ * A: jump. B: sneak. X: inventory. Y: drop. Menu: pause and back.
+ */
+public final class VrController {
+    private VrController() { }
+
+    // Vanilla key numbers (Keyboard).
+    private static final int KEY_W = 17, KEY_A = 30, KEY_S = 31, KEY_D = 32, KEY_SPACE = 57, KEY_SHIFT = 42,
+        KEY_E = 18, KEY_Q = 16, KEY_ESCAPE = 1;
+    // Native VrButton bits.
+    private static final int BUTTON_A = 1, BUTTON_B = 2, BUTTON_X = 4, BUTTON_Y = 8, BUTTON_MENU = 64;
+
+    /** The game (DirectGameClient.started): b1.7.3 keeps no static instance. */
+    public static Minecraft game;
+    private static float[] input;
+    private static boolean wasActive, hotbarArmed = true;
+    private static int buttons;
+    private static final boolean[] keys = new boolean[256], mouse = new boolean[2];
+
+    /** Whether VR drives the game this frame. */
+    public static boolean active() { return input != null; }
+
+    /** Once per frame with the window's events (Display.poll). */
+    public static void poll() {
+        input = DirectBridge.vrInput();
+        if (input == null) {
+            if (wasActive) releaseAll();
+            wasActive = false;
+            return;
+        }
+        wasActive = true;
+        boolean inGame = game == null || game.r == null; // no screen open
+        float moveX = input[4], moveY = input[5], turnY = input[7];
+        float leftTrigger = input[8], rightTrigger = input[9], rightGrip = input[11];
+        int now = (int) input[12];
+
+        // Walking only in the world: a screen takes keys as text.
+        key(KEY_W, inGame && moveY > .5f);
+        key(KEY_S, inGame && moveY < -.5f);
+        key(KEY_A, inGame && moveX < -.5f);
+        key(KEY_D, inGame && moveX > .5f);
+        key(KEY_SPACE, inGame && (now & BUTTON_A) != 0);
+        key(KEY_SHIFT, inGame && (now & BUTTON_B) != 0);
+        // Presses: inventory (X, also closes it), drop (Y), pause and back (menu).
+        pressed(KEY_E, now, BUTTON_X);
+        if (inGame) pressed(KEY_Q, now, BUTTON_Y);
+        pressed(KEY_ESCAPE, now, BUTTON_MENU);
+        buttons = now;
+
+        // Triggers with hysteresis.
+        button(0, rightTrigger > (mouse[0] ? .4f : .6f));
+        button(1, Math.max(leftTrigger, rightGrip) > (mouse[1] ? .4f : .6f));
+
+        // Hotbar: one slot per push of the right stick up or down.
+        if (inGame && hotbarArmed && Math.abs(turnY) > .7f) {
+            Mouse.vrWheel(turnY > 0 ? 1 : -1);
+            hotbarArmed = false;
+        } else if (Math.abs(turnY) < .3f) {
+            hotbarArmed = true;
+        }
+    }
+
+    /** Before the game picks what the player looks at: the right controller's aim. */
+    public static void aim(Minecraft game) {
+        if (input == null || input[1] == 0 || game == null || game.h == null || game.r != null) return;
+        float yaw = input[2], pitch = input[3];
+        // Keep the yaw continuous with the player's (vanilla never wraps it).
+        float current = game.h.aS;
+        yaw += Math.round((current - yaw) / 360f) * 360f;
+        game.h.aS = game.h.aU = yaw;
+        game.h.aT = game.h.aV = pitch;
+    }
+
+    private static void key(int key, boolean down) {
+        if (keys[key] == down) return;
+        keys[key] = down;
+        Keyboard.vrKey(key, down);
+    }
+    private static void pressed(int key, int now, int bit) {
+        boolean down = (now & bit) != 0, was = (buttons & bit) != 0;
+        if (down && !was) { Keyboard.vrKey(key, true); Keyboard.vrKey(key, false); }
+    }
+    private static void button(int which, boolean down) {
+        if (mouse[which] == down) return;
+        mouse[which] = down;
+        Mouse.vrButton(which, down);
+    }
+    private static void releaseAll() {
+        for (int key = 0; key < keys.length; ++key) key(key, false);
+        button(0, false);
+        button(1, false);
+        buttons = 0;
+    }
+}

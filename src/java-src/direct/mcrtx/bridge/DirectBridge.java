@@ -57,4 +57,11 @@ public final class DirectBridge {
     private static native int[] nPoll();
     private static native long[] nCounts();
     private static native String nError();
+    private static native float[] nVrInput();
+    /** The VR controllers (VrController), or null: no VR, or a native library without it. */
+    public static float[] vrInput(){
+        if(!running)return null;
+        try{float[] input=nVrInput();return input!=null&&input.length>=13&&input[0]!=0?input:null;}
+        catch(UnsatisfiedLinkError stale){return null;}
+    }
 }

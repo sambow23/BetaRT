@@ -69,11 +69,23 @@ if(MCRTX_BUILD_JNI)
     #include <remix/remix_sky_ext.h>
     int main() { return sizeof(remixapi_SkyTimeEXT) + sizeof(PFN_remixapi_GetSkyStateEXT); }"
     MCRTX_HAS_SKY)
+  # VR (vr.cpp): OpenRemix's XR session (remix_xr_ext.h) and the OpenXR headers,
+  # from the runtime's checkout (its OpenXR-SDK submodule) unless given.
+  set(MCRTX_OPENXR_INCLUDE "${MCRTX_DXVK_REMIX_ROOT}/third_party/openxr/OpenXR-SDK/include" CACHE PATH
+    "OpenXR SDK headers (include/openxr/openxr.h)")
+  list(APPEND CMAKE_REQUIRED_INCLUDES "${MCRTX_OPENXR_INCLUDE}")
+  check_cxx_source_compiles("#include <remix/remix_xr_ext.h>
+    #include <openxr/openxr.h>
+    int main() { return sizeof(remixapi_XrFrameEXT) + sizeof(XrActionSet) + int(&remixapi_XrClaimSessionEXT != 0); }"
+    MCRTX_HAS_XR)
   unset(CMAKE_REQUIRED_INCLUDES)
   add_library(mcrtx_jni SHARED
     src/direct/submission.cpp src/direct/protocol.cpp src/direct/runtime.cpp src/direct/thread_affinity.cpp
-    src/direct/jni.cpp src/direct/jni_terrain.cpp src/lifecycle/jni_perf.cpp)
+    src/direct/jni.cpp src/direct/jni_terrain.cpp src/lifecycle/jni_perf.cpp src/direct/vr.cpp)
   target_include_directories(mcrtx_jni PRIVATE ${JNI_INCLUDE_DIRS})
+  if(MCRTX_HAS_XR)
+    target_include_directories(mcrtx_jni PRIVATE "${MCRTX_OPENXR_INCLUDE}")
+  endif()
   target_compile_definitions(mcrtx_jni PRIVATE
     MCRTX_HAS_LOCALLIGHTGUIDING_STATISTICS=$<BOOL:${MCRTX_HAS_LOCALLIGHTGUIDING_STATISTICS}>
     MCRTX_HAS_LOCALLIGHT_STATISTICS=$<BOOL:${MCRTX_HAS_LOCALLIGHT_STATISTICS}>
@@ -85,7 +97,8 @@ if(MCRTX_BUILD_JNI)
     MCRTX_HAS_CAMERA_MEDIUM=$<BOOL:${MCRTX_HAS_CAMERA_MEDIUM}>
     MCRTX_HAS_DYNAMIC_TEXTURES=$<BOOL:${MCRTX_HAS_DYNAMIC_TEXTURES}>
     MCRTX_HAS_SPRITES=$<BOOL:${MCRTX_HAS_SPRITES}>
-    MCRTX_HAS_SKY=$<BOOL:${MCRTX_HAS_SKY}>)
+    MCRTX_HAS_SKY=$<BOOL:${MCRTX_HAS_SKY}>
+    MCRTX_HAS_XR=$<BOOL:${MCRTX_HAS_XR}>)
   target_link_libraries(mcrtx_jni PRIVATE mcrtx_terrain)
   set_target_properties(mcrtx_jni PROPERTIES OUTPUT_NAME mcrtx_jni)
   install(TARGETS mcrtx_jni RUNTIME DESTINATION . LIBRARY DESTINATION .)

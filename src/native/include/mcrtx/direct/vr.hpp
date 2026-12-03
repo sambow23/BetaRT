@@ -1,0 +1,66 @@
+#pragma once
+// VR through OpenRemix's OpenXR session (remix/remix_xr_ext.h): the head places
+// the world camera, the controllers aim and drive the player.
+//
+// OpenRemix traces one center view covering both eyes and resolves each eye
+// from it; this module drives its frames (remixapi_XrBeginFrameEXT) from the
+// render thread, so the head and the controllers are located for the frame
+// being drawn, and it rewrites the camera Java sent:
+// - position: the player's eye (Java's), plus the head's offset from where it
+//   was at the start (a yaw-only reference), turned by the body yaw;
+// - orientation: the body yaw (the right stick turns it), then the head's.
+// Java's own yaw and pitch only aim: they follow the right controller (input()).
+#include <remix/remix_c.h>
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+
+namespace mcrtx::direct {
+// Controller state for Java (DirectBridge.vrInput), latest frame's.
+struct VrInput {
+  bool active = false;
+  bool aimValid = false;
+  float aimYaw = 0, aimPitch = 0;   // the right controller's aim, Minecraft degrees
+  std::array<float, 2> move{};      // left stick: x right, y forward
+  std::array<float, 2> turn{};      // right stick
+  std::array<float, 2> trigger{};   // left, right
+  std::array<float, 2> grip{};      // left, right
+  std::uint32_t buttons = 0;        // VrButton bits
+};
+enum VrButton : std::uint32_t {
+  VrButtonA = 1,          // right primary (A)
+  VrButtonB = 2,          // right secondary (B)
+  VrButtonX = 4,          // left primary (X)
+  VrButtonY = 8,          // left secondary (Y)
+  VrButtonLeftStick = 16, // left stick click
+  VrButtonRightStick = 32,
+  VrButtonMenu = 64,      // left menu
+};
+
+class Vr {
+public:
+  Vr();
+  ~Vr();
+  Vr(const Vr &) = delete;
+  Vr &operator=(const Vr &) = delete;
+
+  // After the runtime's Startup, on the render thread. False: no XR session
+  // (not enabled, no headset, or a runtime without the XR extension).
+  bool start(remixapi_HMODULE library);
+  void stop();
+  bool active() const;
+  // Render thread, once per presented frame, before the frame's cameras.
+  void beginFrame();
+  // Rewrites a world-to-camera view (column-major, OpenGL camera axes) to the
+  // head; `translate` false keeps the view's position (the sky's).
+  void composeView(float view[4][4], bool translate);
+  VrInput input() const;
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> m;
+  mutable std::mutex m_mutex; // m->input
+};
+} // namespace mcrtx::direct
