@@ -267,6 +267,16 @@ bool Runtime::events() {
 
 void Runtime::run(std::filesystem::path library, unsigned width, unsigned height) {
   try {
+    // VR (MCRTX_VR=1, mcrtx-runtime.env): OpenRemix makes its XR session at startup
+    // (REMIX_XR, read when the runtime starts; set before it loads).
+    if (detail::isTruthyEnvValue(detail::readEnvironmentVariable("MCRTX_VR").c_str())) {
+#if defined(_WIN32)
+      SetEnvironmentVariableA("REMIX_XR", "1");
+      _putenv_s("REMIX_XR", "1");
+#else
+      setenv("REMIX_XR", "1", 1);
+#endif
+    }
     const auto loadResult = remixapi_lib_loadRemixDllAndInitialize(library.c_str(), &m_api, &m_library);
 #if !defined(_WIN32)
     if (loadResult == REMIXAPI_ERROR_CODE_LOAD_LIBRARY_FAILURE) {
