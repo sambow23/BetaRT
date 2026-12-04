@@ -11,8 +11,9 @@ import org.lwjgl.input.Mouse;
  * reads: key and mouse button events through the input shims, and the right controller's aim
  * as the player's yaw and pitch (block picking, attacking, placing, walking direction).
  *
- * Left stick: walk (W A S D). Right stick: left/right turns (native), up/down the hotbar.
- * Right trigger: attack and mine. Left trigger or right grip: use and place.
+ * Left stick: walk (W A S D). Right stick: turns (native).
+ * Right trigger: attack and mine. Left trigger: use and place. Grips: the hotbar slot to the
+ * left (left grip) or right (right grip).
  * A: jump. B: sneak. X: inventory. Y: drop. Menu: pause and back. Left stick click: BetaRT settings.
  * In a screen (a menu) the right controller points at the UI panel and its trigger clicks.
  */
@@ -31,7 +32,7 @@ public final class VrController {
     public static Minecraft game;
     private static float[] input;
     private static String sentSettings;
-    private static boolean wasActive, hotbarArmed = true;
+    private static boolean wasActive, leftGripHeld, rightGripHeld;
     private static int buttons;
     private static final boolean[] keys = new boolean[256], mouse = new boolean[2];
 
@@ -72,8 +73,8 @@ public final class VrController {
             if (!settings.equals(sentSettings) && DirectBridge.control(11, 0, 0, 0, settings)) sentSettings = settings;
         }
         boolean inGame = game == null || game.r == null; // no screen open
-        float moveX = input[4], moveY = input[5], turnY = input[7];
-        float leftTrigger = input[8], rightTrigger = input[9], rightGrip = input[11];
+        float moveX = input[4], moveY = input[5];
+        float leftTrigger = input[8], rightTrigger = input[9], leftGrip = input[10], rightGrip = input[11];
         int now = (int) input[12];
 
         // Walking only in the world: a screen takes keys as text.
@@ -101,15 +102,14 @@ public final class VrController {
 
         // Triggers with hysteresis.
         button(0, rightTrigger > (mouse[0] ? .4f : .6f));
-        button(1, Math.max(leftTrigger, rightGrip) > (mouse[1] ? .4f : .6f));
+        button(1, leftTrigger > (mouse[1] ? .4f : .6f));
 
-        // Hotbar: one slot per push of the right stick up or down.
-        if (inGame && hotbarArmed && Math.abs(turnY) > .7f) {
-            Mouse.vrWheel(turnY > 0 ? 1 : -1);
-            hotbarArmed = false;
-        } else if (Math.abs(turnY) < .3f) {
-            hotbarArmed = true;
-        }
+        // Hotbar: one slot per grip press (a wheel notch up is the slot to the left).
+        boolean left = leftGrip > (leftGripHeld ? .4f : .6f), right = rightGrip > (rightGripHeld ? .4f : .6f);
+        if (inGame && left && !leftGripHeld) Mouse.vrWheel(1);
+        if (inGame && right && !rightGripHeld) Mouse.vrWheel(-1);
+        leftGripHeld = left;
+        rightGripHeld = right;
     }
 
     /**
