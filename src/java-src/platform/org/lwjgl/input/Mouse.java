@@ -36,6 +36,8 @@ public final class Mouse {
         if(!created||button<0||button>=down.length||down[button]==pressed)return;
         down[button]=pressed;Event e=new Event();e.button=button;e.pressed=pressed;events.add(e);
     }
+    /** The VR pointer on the UI panel: the cursor at display pixel (px, py), y up. */
+    public static void vrCursor(float px,float py){if(created){x=px;y=py;}}
     /** Hotbar steps from the VR controllers: one wheel notch each. */
     public static void vrWheel(int notches){
         if(!created||notches==0)return;

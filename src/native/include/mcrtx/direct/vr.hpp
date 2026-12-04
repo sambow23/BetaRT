@@ -24,6 +24,8 @@ struct VrInput {
   bool aimValid = false;
   float aimYaw = 0, aimPitch = 0;   // the right controller's aim, Minecraft degrees
   float headYaw = 0;                // where the head faces, Minecraft degrees
+  bool pointerValid = false;        // the right controller points at the UI panel
+  float pointerU = 0, pointerV = 0; // where on it: 0..1 from the left, from the top
   std::array<float, 2> move{};      // left stick: x right, y forward
   std::array<float, 2> turn{};      // right stick
   std::array<float, 2> trigger{};   // left, right
@@ -63,6 +65,13 @@ public:
   bool hand(int hand, float world[4][4]) const;
   // The right stick's turning (the settings menu): snap by an angle, or smooth.
   void setTurning(bool smooth, float snapDegrees, float smoothDegreesPerSecond);
+  // The UI panel (OpenRemix's quad layer): on the left hand or in front, whether a
+  // screen (a menu) is open, and the UI canvas's size (its aspect).
+  void setMenu(bool inFront);
+  void setScreen(bool open);
+  void setCanvas(unsigned width, unsigned height);
+  // Where the pointer meets the panel (0..1, from the top left), while a screen is open.
+  bool pointer(float &u, float &v) const;
 
 private:
   struct Impl;

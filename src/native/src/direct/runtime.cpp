@@ -164,7 +164,7 @@ void Runtime::handAdjust(const float h[7]) {
 bool Runtime::control(unsigned operation, int value, float x, float y, std::string text) {
   std::lock_guard lock(m_mutex);
   if (!m_running || m_controls.size() >= 1024 || !std::isfinite(x) || !std::isfinite(y)) return false;
-  if (operation < 1 || operation > 11) return false;
+  if (operation < 1 || operation > 12) return false;
   m_controls.push_back([this, operation, value, x, y, text = std::move(text)] {
     switch (operation) {
     case 1: m_grabRequested = value != 0; break;
@@ -214,17 +214,22 @@ bool Runtime::control(unsigned operation, int value, float x, float y, std::stri
     case 11: {
       // The settings menu's VR: "x,y,z,yaw,pitch,roll,scale" for the hand (meters,
       // degrees), then "smooth,snap degrees,smooth degrees per second" for turning.
-      float h[7], t[3];
-      if (std::sscanf(text.c_str(), "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f", &h[0], &h[1], &h[2], &h[3], &h[4], &h[5], &h[6],
-                      &t[0], &t[1], &t[2]) != 10 ||
+      float h[7], t[3], menu = 0;
+      if (std::sscanf(text.c_str(), "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f", &h[0], &h[1], &h[2], &h[3], &h[4], &h[5], &h[6],
+                      &t[0], &t[1], &t[2], &menu) < 10 ||
           !std::all_of(h, h + 7, [](float f) { return std::isfinite(f); }) ||
           !std::all_of(t, t + 3, [](float f) { return std::isfinite(f); }))
         break;
       handAdjust(h);
       m_vr.setTurning(t[0] != 0, t[1], t[2]);
+      m_vr.setMenu(menu != 0);
       m_quietControl = true;
       break;
     }
+    case 12:
+      // VR: a screen (a menu) is open (value), for the UI panel and its pointer.
+      m_vr.setScreen(value != 0);
+      break;
     }
   });
   return true;
@@ -1199,6 +1204,28 @@ void Runtime::framePacket(const Bytes &bytes) {
         cmd.textureId = data.read<std::uint64_t>(); cmd.indexCount = data.read<std::uint32_t>();
         cmd.indexOffset = data.read<std::uint32_t>(); cmd.vertexOffset = data.read<std::int32_t>();
         cmd.flags = data.read<std::uint32_t>();
+      }
+      m_vr.setCanvas(info.displayWidth, info.displayHeight);
+      // VR: the pointer's cursor where it meets the panel (a white square in a black one).
+      if (float u, v; m_vr.pointer(u, v)) {
+        const float x = u * float(info.displayWidth), y = v * float(info.displayHeight);
+        const float size = std::max(4.f, float(info.displayHeight) / 120);
+        const auto square = [&](float half, std::uint32_t color) {
+          const std::uint32_t first = std::uint32_t(vertices.size()), at = std::uint32_t(indices.size());
+          for (const auto &[dx, dy] : {std::pair{-1.f, -1.f}, {1.f, -1.f}, {1.f, 1.f}, {-1.f, 1.f}}) {
+            remixapi_UIVertex vertex{};
+            vertex.x = x + dx * half; vertex.y = y + dy * half; vertex.color = color;
+            vertices.push_back(vertex);
+          }
+          for (std::uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) indices.push_back(first + i);
+          remixapi_UIDrawCommand command{};
+          command.indexCount = 6; command.indexOffset = at;
+          commands.push_back(command);
+        };
+        square(size, 0xff000000u);
+        square(size * .6f, 0xffffffffu);
+        info.vertexCount = std::uint32_t(vertices.size()); info.indexCount = std::uint32_t(indices.size());
+        info.commandCount = std::uint32_t(commands.size());
       }
       info.pVertices = vertices.data(); info.pIndices = indices.data(); info.pCommands = commands.data();
       check(m_api.SubmitUIDrawList(&info));

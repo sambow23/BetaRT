@@ -13,7 +13,8 @@ import org.lwjgl.input.Mouse;
  *
  * Left stick: walk (W A S D). Right stick: left/right turns (native), up/down the hotbar.
  * Right trigger: attack and mine. Left trigger or right grip: use and place.
- * A: jump. B: sneak. X: inventory. Y: drop. Menu: pause and back.
+ * A: jump. B: sneak. X: inventory. Y: drop. Menu: pause and back. Left stick click: BetaRT settings.
+ * In a screen (a menu) the right controller points at the UI panel and its trigger clicks.
  */
 public final class VrController {
     private VrController() { }
@@ -22,7 +23,9 @@ public final class VrController {
     private static final int KEY_W = 17, KEY_A = 30, KEY_S = 31, KEY_D = 32, KEY_SPACE = 57, KEY_SHIFT = 42,
         KEY_E = 18, KEY_Q = 16, KEY_ESCAPE = 1;
     // Native VrButton bits.
-    private static final int BUTTON_A = 1, BUTTON_B = 2, BUTTON_X = 4, BUTTON_Y = 8, BUTTON_MENU = 64;
+    private static final int BUTTON_A = 1, BUTTON_B = 2, BUTTON_X = 4, BUTTON_Y = 8, BUTTON_LEFT_STICK = 16, BUTTON_MENU = 64;
+    private static final int KEY_ALT = 56, KEY_B = 48;
+    private static boolean screenSent;
 
     /** The game (DirectGameClient.started): b1.7.3 keeps no static instance. */
     public static Minecraft game;
@@ -80,6 +83,16 @@ public final class VrController {
         key(KEY_D, inGame && moveX > .5f);
         key(KEY_SPACE, inGame && (now & BUTTON_A) != 0);
         key(KEY_SHIFT, inGame && (now & BUTTON_B) != 0);
+        // The UI panel: the native side places it and its pointer by whether a screen is open.
+        boolean screen = !inGame;
+        if (screen != screenSent || polls % 60 == 0) { DirectBridge.control(12, screen ? 1 : 0, 0, 0, null); screenSent = screen; }
+        // In a screen, the pointer is the cursor (the triggers click where it points).
+        if (screen && input.length >= 17 && input[14] != 0)
+            Mouse.vrCursor(input[15] * org.lwjgl.opengl.Display.getWidth(), (1 - input[16]) * org.lwjgl.opengl.Display.getHeight());
+        // Left stick click: the BetaRT settings (Alt+B, held as the settings hotkey reads it).
+        boolean settings = (now & BUTTON_LEFT_STICK) != 0;
+        key(KEY_ALT, settings);
+        key(KEY_B, settings);
         // Presses: inventory (X, also closes it), drop (Y), pause and back (menu).
         pressed(KEY_E, now, BUTTON_X);
         if (inGame) pressed(KEY_Q, now, BUTTON_Y);

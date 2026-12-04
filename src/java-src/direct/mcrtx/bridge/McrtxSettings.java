@@ -142,6 +142,9 @@ public final class McrtxSettings {
     // VR (VrController, the native VR module): in the menu only while VR is active.
     public static final Choice VR_WALK = new Choice("MCRTX_VR_WALK", "Walk Direction",
         new String[] {"Head", "Right Hand"}, new String[] {"head", "hand"}, 0, null, null);
+    /** Where the UI (HUD and menus) is in the headset. */
+    public static final Choice VR_MENU = new Choice("MCRTX_VR_MENU", "Menu Position",
+        new String[] {"Left Hand", "In Front"}, new String[] {"hand", "front"}, 0, null, null);
     public static final Choice VR_TURN = new Choice("MCRTX_VR_TURN", "Turning",
         new String[] {"Snap", "Smooth"}, new String[] {"snap", "smooth"}, 0, null, null);
     public static final Range VR_SNAP_ANGLE = new Range("MCRTX_VR_SNAP_ANGLE", "Snap Angle", " deg", 10, 90, 30);
@@ -157,7 +160,7 @@ public final class McrtxSettings {
     public static String vrControl() {
         return VR_HAND_X.get() / 100f + "," + VR_HAND_Y.get() / 100f + "," + VR_HAND_Z.get() / 100f + ","
             + VR_HAND_YAW.get() + "," + VR_HAND_PITCH.get() + "," + VR_HAND_ROLL.get() + "," + VR_HAND_SIZE.value() + ","
-            + VR_TURN.get() + "," + VR_SNAP_ANGLE.get() + "," + VR_SMOOTH_SPEED.get();
+            + VR_TURN.get() + "," + VR_SNAP_ANGLE.get() + "," + VR_SMOOTH_SPEED.get() + "," + VR_MENU.get();
     }
 
     public static final Object[] GAMEPLAY = {GAMEPLAY_FOV, VIEW_MODEL_FOV, PLAYER_SHADOWS, FIRST_PERSON_BODY,
@@ -166,7 +169,7 @@ public final class McrtxSettings {
     public static final Object[] GRAPHICS = {UPSCALER, UPSCALER_PRESET, RAY_RECONSTRUCTION, SKY, GAME_RAIN,
         AERIAL_PERSPECTIVE, AERIAL_PERSPECTIVE_STRENGTH, AERIAL_PERSPECTIVE_SHADOW};
     public static final Object[] DEBUG = {DYNAMIC_ENTITIES, LIVING_ENTITIES, ITEM_ENTITIES};
-    public static final Object[] VR = {VR_WALK, VR_TURN, VR_SNAP_ANGLE, VR_SMOOTH_SPEED, VR_HAND_YAW, VR_HAND_PITCH,
+    public static final Object[] VR = {VR_WALK, VR_MENU, VR_TURN, VR_SNAP_ANGLE, VR_SMOOTH_SPEED, VR_HAND_YAW, VR_HAND_PITCH,
         VR_HAND_ROLL, VR_HAND_SIZE, VR_HAND_X, VR_HAND_Y, VR_HAND_Z};
     private static final Object[][] ALL = {GAMEPLAY, GRAPHICS, DEBUG, VR};
 

@@ -81,10 +81,26 @@ typedef remixapi_ErrorCode(REMIXAPI_CALL *GetHandles)(remixapi_XrHandlesEXT *);
 typedef remixapi_ErrorCode(REMIXAPI_CALL *ClaimSession)(uint32_t *);
 typedef remixapi_ErrorCode(REMIXAPI_CALL *BeginFrame)(remixapi_XrFrameEXT *);
 typedef remixapi_ErrorCode(REMIXAPI_CALL *SetUnits)(float);
+typedef remixapi_ErrorCode(REMIXAPI_CALL *SetUiLayer)(const remixapi_XrUiLayerEXT *);
+// A rotation of `angle` radians about +X.
+Quat pitchQuat(float angle) { return {std::sin(angle / 2), 0, 0, std::cos(angle / 2)}; }
 } // namespace
 
 struct Vr::Impl {
   BeginFrame beginFrame = nullptr;
+  SetUiLayer setUiLayer = nullptr;
+  // The UI panel: mode, the screen, the canvas, and in front its place
+  // (fixed when a screen opens).
+  bool menuInFront = false, screenOpen = false, frontPlaced = false;
+  float canvasAspect = 9.f / 16; // height / width
+  Vec3 frontPosition{};
+  Quat frontOrientation{0, 0, 0, 1};
+  bool panelValid = false;
+  Vec3 panelPosition{};
+  Quat panelOrientation{0, 0, 0, 1};
+  float panelWidth = 1;
+  bool pointerValid = false;
+  float pointerU = 0, pointerV = 0;
   remixapi_XrHandlesEXT handles{};
   XrInstance instance = XR_NULL_HANDLE;
   XrSession session = XR_NULL_HANDLE;
@@ -318,6 +334,7 @@ bool Vr::start(remixapi_HMODULE library) {
   const auto claim = symbol<ClaimSession>(library, "remixapi_XrClaimSessionEXT");
   const auto setUnits = symbol<SetUnits>(library, "remixapi_XrSetUnitsPerMeterEXT");
   m->beginFrame = symbol<BeginFrame>(library, "remixapi_XrBeginFrameEXT");
+  m->setUiLayer = symbol<SetUiLayer>(library, "remixapi_XrSetUiLayerEXT"); // older runtimes: none
   if (!isActive || !getHandles || !m->beginFrame) {
     vrLog("this OpenRemix has no XR extension");
     return false;
@@ -427,11 +444,17 @@ void Vr::beginFrame() {
       v.gripOrientation[hand] = normalized({o.x, o.y, o.z, o.w});
     }
   }
+  bool aimLocated = false;
+  Vec3 aimPosition{};
+  Quat aimOrientation{0, 0, 0, 1};
   if (v.haveReference && v.aimSpaces[1]) {
     XrSpaceLocation location{XR_TYPE_SPACE_LOCATION, nullptr};
     if (XR_SUCCEEDED(v.xrLocateSpace(v.aimSpaces[1], v.space, frame.displayTime, &location)) &&
         (location.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)) {
       const auto &o = location.pose.orientation;
+      aimLocated = (location.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0;
+      aimPosition = {location.pose.position.x, location.pose.position.y, location.pose.position.z};
+      aimOrientation = normalized({o.x, o.y, o.z, o.w});
       Vec3 offset;
       Quat rotation;
       v.toWorld({location.pose.position.x, location.pose.position.y, location.pose.position.z},
@@ -442,6 +465,75 @@ void Vr::beginFrame() {
       input.aimPitch = std::asin(std::fmax(-1.f, std::fmin(1.f, -d[1]))) * 57.2957795f;
     }
   }
+  // The UI panel, in the session's space (all poses here are in it):
+  // - on the left hand: over the back of the hand and wrist, tilted to the eyes;
+  // - in front: while a screen is open, 1.2 m ahead where the head faced when it
+  //   opened (fixed); otherwise (the HUD) low in the view, following the head.
+  v.panelValid = false;
+  if (v.haveHead) {
+    if (!v.menuInFront) {
+      if (v.gripValid[0]) {
+        const Quat &g = v.gripOrientation[0];
+        const Vec3 o = rotate(g, {0, .06f, .1f});
+        v.panelPosition = {v.gripPosition[0][0] + o[0], v.gripPosition[0][1] + o[1], v.gripPosition[0][2] + o[2]};
+        v.panelOrientation = normalized(multiply(g, pitchQuat(-1.0472f))); // facing up and back
+        v.panelWidth = .35f;
+        v.panelValid = true;
+      }
+    } else if (v.screenOpen) {
+      if (!v.frontPlaced) {
+        const Quat yaw = yawQuat(yawOf(v.headOrientation));
+        const Vec3 ahead = rotate(yaw, {0, -.1f, -1.2f});
+        v.frontPosition = {v.headPosition[0] + ahead[0], v.headPosition[1] + ahead[1], v.headPosition[2] + ahead[2]};
+        v.frontOrientation = yaw; // its +z, the side shown, toward the head
+        v.frontPlaced = true;
+      }
+      v.panelPosition = v.frontPosition;
+      v.panelOrientation = v.frontOrientation;
+      v.panelWidth = 1.4f;
+      v.panelValid = true;
+    } else {
+      const Vec3 low = rotate(v.headOrientation, {0, -.3f, -1.f});
+      v.panelPosition = {v.headPosition[0] + low[0], v.headPosition[1] + low[1], v.headPosition[2] + low[2]};
+      v.panelOrientation = normalized(multiply(v.headOrientation, pitchQuat(.26f)));
+      v.panelWidth = 1.2f;
+      v.panelValid = true;
+    }
+    if (!v.screenOpen) v.frontPlaced = false;
+  }
+  if (v.setUiLayer) {
+    remixapi_XrUiLayerEXT layer{};
+    layer.structSize = sizeof(layer);
+    layer.enabled = v.panelValid ? 1u : 0u;
+    layer.pose[0] = v.panelPosition[0], layer.pose[1] = v.panelPosition[1], layer.pose[2] = v.panelPosition[2];
+    for (int i = 0; i < 4; ++i) layer.pose[3 + i] = v.panelOrientation[i];
+    layer.width = v.panelWidth;
+    v.setUiLayer(&layer);
+  }
+  // The pointer: where the right controller's ray meets the panel (its front, +z).
+  v.pointerValid = false;
+  if (v.panelValid && v.screenOpen && aimLocated) {
+    const Vec3 normal = rotate(v.panelOrientation, {0, 0, 1}), direction = rotate(aimOrientation, {0, 0, -1});
+    const float facing = normal[0] * direction[0] + normal[1] * direction[1] + normal[2] * direction[2];
+    if (facing < -1e-4f) {
+      const Vec3 toPanel = {v.panelPosition[0] - aimPosition[0], v.panelPosition[1] - aimPosition[1],
+                            v.panelPosition[2] - aimPosition[2]};
+      const float t = (normal[0] * toPanel[0] + normal[1] * toPanel[1] + normal[2] * toPanel[2]) / facing;
+      if (t > 0) {
+        const Vec3 hit = {aimPosition[0] + direction[0] * t - v.panelPosition[0],
+                          aimPosition[1] + direction[1] * t - v.panelPosition[1],
+                          aimPosition[2] + direction[2] * t - v.panelPosition[2]};
+        const Vec3 local = rotate(conjugate(v.panelOrientation), hit);
+        const float height = v.panelWidth * v.canvasAspect;
+        v.pointerU = local[0] / v.panelWidth + .5f;
+        v.pointerV = .5f - local[1] / height;
+        v.pointerValid = v.pointerU >= 0 && v.pointerU <= 1 && v.pointerV >= 0 && v.pointerV <= 1;
+      }
+    }
+  }
+  input.pointerValid = v.pointerValid;
+  input.pointerU = v.pointerU;
+  input.pointerV = v.pointerV;
   // Every ~3 s (MCRTX_NATIVE_LOG): what the controllers report.
   static unsigned frames = 0;
   if (++frames % 270 == 1)
@@ -497,6 +589,17 @@ bool Vr::hand(int hand, float world[4][4]) const {
   return true;
 }
 
+void Vr::setMenu(bool inFront) { m->menuInFront = inFront; }
+void Vr::setScreen(bool open) { m->screenOpen = open; }
+void Vr::setCanvas(unsigned width, unsigned height) {
+  if (width && height) m->canvasAspect = float(height) / float(width);
+}
+bool Vr::pointer(float &u, float &v) const {
+  if (!m->active || !m->pointerValid) return false;
+  u = m->pointerU, v = m->pointerV;
+  return true;
+}
+
 void Vr::setTurning(bool smooth, float snapDegrees, float smoothDegreesPerSecond) {
   m->smoothTurn = smooth;
   m->snapAngle = std::fmax(5.f, std::fmin(180.f, snapDegrees)) * 3.14159265f / 180;
@@ -522,5 +625,9 @@ void Vr::composeView(float[4][4], bool) {}
 VrInput Vr::input() const { return {}; }
 bool Vr::hand(int, float[4][4]) const { return false; }
 void Vr::setTurning(bool, float, float) {}
+void Vr::setMenu(bool) {}
+void Vr::setScreen(bool) {}
+void Vr::setCanvas(unsigned, unsigned) {}
+bool Vr::pointer(float &, float &) const { return false; }
 } // namespace mcrtx::direct
 #endif
