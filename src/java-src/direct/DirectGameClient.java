@@ -56,6 +56,46 @@ public final class DirectGameClient {
         DirectTransforms.pop();
         DirectRenderer.endLeftHand();
     }
+    // VR: the first-person hand is always the arm; what it holds is drawn in the arm's
+    // hand (ds.b, the arm, then vrHeldItem) as the third person draws it.
+    private static ra vrHandRenderer;
+    private static iz vrHeld;
+    public static void vrHandBegin(ra renderer){
+        vrHandRenderer=null;vrHeld=null;
+        if(!mcrtx.bridge.VrController.active())return;
+        vrHandRenderer=renderer;vrHeld=renderer.b;renderer.b=null;
+    }
+    public static void vrHandEnd(ra renderer){
+        if(vrHandRenderer==renderer)renderer.b=vrHeld;
+        vrHandRenderer=null;vrHeld=null;
+    }
+    public static void vrHeldItem(ds arm){
+        iz item=vrHeld;ra renderer=vrHandRenderer;
+        Minecraft game=mcrtx.bridge.VrController.game;
+        if(item==null||renderer==null||game==null||game.h==null)return;
+        DirectTransforms.push();
+        arm.a.d.c(.0625f);
+        DirectTransforms.translate(-.0625f,.4375f,.0625f);
+        if(item.c<256&&uu.m[item.c]!=null&&cv.a(uu.m[item.c].b())){
+            float f=.5f*.75f;
+            DirectTransforms.translate(0f,.1875f,-.3125f);
+            DirectTransforms.rotate(20f,1f,0f,0f);DirectTransforms.rotate(45f,0f,1f,0f);
+            DirectTransforms.scale(f,-f,f);
+        }else if(gm.c[item.c]!=null&&gm.c[item.c].b()){
+            float f=.625f;
+            if(gm.c[item.c].c()){DirectTransforms.rotate(180f,0f,0f,1f);DirectTransforms.translate(0f,-.125f,0f);}
+            DirectTransforms.translate(0f,.1875f,0f);
+            DirectTransforms.scale(f,-f,f);
+            DirectTransforms.rotate(-100f,1f,0f,0f);DirectTransforms.rotate(45f,0f,1f,0f);
+        }else{
+            float f=.375f;
+            DirectTransforms.translate(.25f,.1875f,-.1875f);
+            DirectTransforms.scale(f,f,f);
+            DirectTransforms.rotate(60f,0f,0f,1f);DirectTransforms.rotate(-90f,1f,0f,0f);DirectTransforms.rotate(20f,0f,0f,1f);
+        }
+        renderer.a(game.h,item);
+        DirectTransforms.pop();
+    }
     public static void begin(px renderer){
         Minecraft game=renderer.j;Display.poll();frameRates(game);
         int w=Display.getWidth(),h=Display.getHeight();
