@@ -142,6 +142,13 @@ public final class McrtxSettings {
     // VR (VrController, the native VR module): in the menu only while VR is active.
     public static final Choice VR_WALK = new Choice("MCRTX_VR_WALK", "Walk Direction",
         new String[] {"Head", "Right Hand"}, new String[] {"head", "hand"}, 0, null, null);
+    /**
+     * The headset's render resolution: OpenRemix's center view at this fraction of the eyes'
+     * pixel density (Window: the desktop window's size, as without it).
+     */
+    public static final Choice VR_RESOLUTION = new Choice("MCRTX_VR_RESOLUTION", "Resolution",
+        new String[] {"Window", "50%", "75%", "100%", "125%", "150%"}, new String[] {"0", "0.5", "0.75", "1", "1.25", "1.5"}, 3,
+        new String[] {"rtx.native.xr.resolution"}, new String[] {"0", "0.5", "0.75", "1", "1.25", "1.5"});
     /** Where the UI (HUD and menus) is in the headset. */
     public static final Choice VR_MENU = new Choice("MCRTX_VR_MENU", "Menu Position",
         new String[] {"Left Hand", "In Front"}, new String[] {"hand", "front"}, 0, null, null);
@@ -169,7 +176,7 @@ public final class McrtxSettings {
     public static final Object[] GRAPHICS = {UPSCALER, UPSCALER_PRESET, RAY_RECONSTRUCTION, SKY, GAME_RAIN,
         AERIAL_PERSPECTIVE, AERIAL_PERSPECTIVE_STRENGTH, AERIAL_PERSPECTIVE_SHADOW};
     public static final Object[] DEBUG = {DYNAMIC_ENTITIES, LIVING_ENTITIES, ITEM_ENTITIES};
-    public static final Object[] VR = {VR_WALK, VR_MENU, VR_TURN, VR_SNAP_ANGLE, VR_SMOOTH_SPEED, VR_HAND_YAW, VR_HAND_PITCH,
+    public static final Object[] VR = {VR_RESOLUTION, VR_WALK, VR_MENU, VR_TURN, VR_SNAP_ANGLE, VR_SMOOTH_SPEED, VR_HAND_YAW, VR_HAND_PITCH,
         VR_HAND_ROLL, VR_HAND_SIZE, VR_HAND_X, VR_HAND_Y, VR_HAND_Z};
     private static final Object[][] ALL = {GAMEPLAY, GRAPHICS, DEBUG, VR};
 

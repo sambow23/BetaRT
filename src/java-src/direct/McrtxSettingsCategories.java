@@ -25,5 +25,6 @@ final class McrtxSettingsCategories {
         DEBUG.applySavedSettings();
         MATERIAL.applySavedSettings();
         GRAPHICS.applySavedSettings();
+        VR.applySavedSettings(); // OpenRemix XR settings (ignored without XR)
     }
 }
