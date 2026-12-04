@@ -325,6 +325,7 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
       setenv("REMIX_XR", "1", 1);
 #endif
     }
+    detail::exportRuntimeEnvironment();
     const auto loadResult = remixapi_lib_loadRemixDllAndInitialize(library.c_str(), &m_api, &m_library);
 #if !defined(_WIN32)
     if (loadResult == REMIXAPI_ERROR_CODE_LOAD_LIBRARY_FAILURE) {
