@@ -231,6 +231,11 @@ bool Runtime::control(unsigned operation, int value, float x, float y, std::stri
       // VR: a screen (a menu) is open (value), for the UI panel and its pointer.
       m_vr.setScreen(value != 0);
       break;
+    case 13:
+      // VR: a controller's buzz (value: 0 left, 1 right; x amplitude, y seconds).
+      m_vr.haptic(value, x, y);
+      m_quietControl = true;
+      break;
     }
   });
   return true;

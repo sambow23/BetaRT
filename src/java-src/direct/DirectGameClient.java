@@ -151,6 +151,7 @@ public final class DirectGameClient {
         mcrtx.bridge.VrController.aim(game); // VR: the right controller aims the picking below.
         renderer.a(partial); // Ray picking remains gameplay-owned.
         mcrtx.bridge.VrController.walkDirection(game); // VR: then the yaw walking takes (head or hand).
+        VrMotion.update(game); // VR: the right hand's swings and pushes (motion controls).
         ls camera=game.i;
         DirectGameWorld.originX=camera.bl+(camera.aM-camera.bl)*partial;
         DirectGameWorld.originY=camera.bm+(camera.aN-camera.bm)*partial;

@@ -31,6 +31,10 @@ struct VrInput {
   std::array<float, 2> trigger{};   // left, right
   std::array<float, 2> grip{};      // left, right
   std::uint32_t buttons = 0;        // VrButton bits
+  // The right hand's grip (motion controls): its position from the game camera's
+  // position (world axes, blocks), and its forward (-z: along the fist) in the world.
+  bool handValid = false;
+  std::array<float, 3> handOffset{}, handForward{};
 };
 enum VrButton : std::uint32_t {
   VrButtonA = 1,          // right primary (A)
@@ -72,6 +76,9 @@ public:
   void setCanvas(unsigned width, unsigned height);
   // Where the pointer meets the panel (0..1, from the top left), while a screen is open.
   bool pointer(float &u, float &v) const;
+  // A controller's buzz (0 left, 1 right): amplitude 0..1 for `seconds`, applied
+  // with the next frame.
+  void haptic(int hand, float amplitude, float seconds);
 
 private:
   struct Impl;

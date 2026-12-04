@@ -38,6 +38,11 @@ public final class VrController {
 
     /** Whether VR drives the game this frame. */
     public static boolean active() { return input != null; }
+    /** The controllers as DirectBridge.vrInput gave them this frame (null: no VR). */
+    public static float[] input() { return input; }
+    /** Motion controls (VrMotion): the attack held until this System.nanoTime (a chop). */
+    public static void holdAttack(long untilNanos) { attackHoldUntil = untilNanos; }
+    private static long attackHoldUntil;
 
     /** Once per frame with the window's events (Display.poll). */
     // MCRTX_NATIVE_LOG: what the game receives and does, every ~3 s, in mcrtx-vr.log.
@@ -101,7 +106,7 @@ public final class VrController {
         buttons = now;
 
         // Triggers with hysteresis.
-        button(0, rightTrigger > (mouse[0] ? .4f : .6f));
+        button(0, rightTrigger > (mouse[0] ? .4f : .6f) || System.nanoTime() < attackHoldUntil);
         button(1, leftTrigger > (mouse[1] ? .4f : .6f));
 
         // Hotbar: one slot per grip press (a wheel notch up is the slot to the left).

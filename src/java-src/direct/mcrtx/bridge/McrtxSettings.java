@@ -149,6 +149,10 @@ public final class McrtxSettings {
     public static final Choice VR_RESOLUTION = new Choice("MCRTX_VR_RESOLUTION", "Resolution",
         new String[] {"Window", "50%", "75%", "100%", "125%", "150%"}, new String[] {"0", "0.5", "0.75", "1", "1.25", "1.5"}, 3,
         new String[] {"rtx.native.xr.resolution"}, new String[] {"0", "0.5", "0.75", "1", "1.25", "1.5"});
+    /** Swinging the right hand attacks and mines, pushing it into doors and levers uses them (VrMotion). */
+    public static final Choice VR_MOTION = toggle("MCRTX_VR_MOTION", "Motion Controls", true);
+    /** How fast a swing has to be, meters per second. */
+    public static final Range VR_SWING_SPEED = new Range("MCRTX_VR_SWING_SPEED", "Swing Speed", " m/s", 50, 400, 150, 100).under(VR_MOTION);
     /** Where the UI (HUD and menus) is in the headset. */
     public static final Choice VR_MENU = new Choice("MCRTX_VR_MENU", "Menu Position",
         new String[] {"Left Hand", "In Front"}, new String[] {"hand", "front"}, 0, null, null);
@@ -176,7 +180,7 @@ public final class McrtxSettings {
     public static final Object[] GRAPHICS = {UPSCALER, UPSCALER_PRESET, RAY_RECONSTRUCTION, SKY, GAME_RAIN,
         AERIAL_PERSPECTIVE, AERIAL_PERSPECTIVE_STRENGTH, AERIAL_PERSPECTIVE_SHADOW};
     public static final Object[] DEBUG = {DYNAMIC_ENTITIES, LIVING_ENTITIES, ITEM_ENTITIES};
-    public static final Object[] VR = {VR_RESOLUTION, VR_WALK, VR_MENU, VR_TURN, VR_SNAP_ANGLE, VR_SMOOTH_SPEED, VR_HAND_YAW, VR_HAND_PITCH,
+    public static final Object[] VR = {VR_RESOLUTION, VR_WALK, VR_MENU, VR_MOTION, VR_SWING_SPEED, VR_TURN, VR_SNAP_ANGLE, VR_SMOOTH_SPEED, VR_HAND_YAW, VR_HAND_PITCH,
         VR_HAND_ROLL, VR_HAND_SIZE, VR_HAND_X, VR_HAND_Y, VR_HAND_Z};
     private static final Object[][] ALL = {GAMEPLAY, GRAPHICS, DEBUG, VR};
 

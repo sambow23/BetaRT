@@ -306,6 +306,8 @@ public final class DirectRenderer {
         for(float value:environment)frame.number(value);
         frame.end(command); cameraSent[kind] = true;
     }
+    /** The game camera's position in the world (the last terrainView). */
+    public static double[] cameraPosition(){return cameraOrigin.clone();}
     public static void terrainView(double x, double y, double z) {
         cameraOrigin[0]=x;cameraOrigin[1]=y;cameraOrigin[2]=z;
         if(!originValid||Math.abs(x-floatingOrigin[0])>1024||Math.abs(y-floatingOrigin[1])>1024||Math.abs(z-floatingOrigin[2])>1024){

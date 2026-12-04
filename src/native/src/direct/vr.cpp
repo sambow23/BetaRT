@@ -119,7 +119,8 @@ struct Vr::Impl {
   X(xrGetActionStateFloat)                                                                                             \
   X(xrGetActionStateBoolean)                                                                                           \
   X(xrGetActionStateVector2f)                                                                                          \
-  X(xrLocateSpace)
+  X(xrLocateSpace)                                                                                                     \
+  X(xrApplyHapticFeedback)
 #define DECLARE(name) PFN_##name name = nullptr;
   XR_FUNCTIONS(DECLARE)
 #undef DECLARE
@@ -129,7 +130,8 @@ struct Vr::Impl {
   XrAction primary = XR_NULL_HANDLE, secondary = XR_NULL_HANDLE, stickClick = XR_NULL_HANDLE, menu = XR_NULL_HANDLE;
   std::array<XrPath, 2> hands{};       // /user/hand/left, right
   std::array<XrSpace, 2> aimSpaces{};  // in `space`
-  XrAction gripPose = XR_NULL_HANDLE;
+  XrAction gripPose = XR_NULL_HANDLE, haptic = XR_NULL_HANDLE;
+  std::array<float, 2> hapticAmplitude{}, hapticSeconds{}; // pending (Vr::haptic), under Vr::m_mutex
   std::array<XrSpace, 2> gripSpaces{};
   // The hands' grips this frame (in `space`), and the eye of the last world camera.
   std::array<bool, 2> gripValid{};
@@ -237,11 +239,14 @@ struct Vr::Impl {
     secondary = action("secondary", "Sneak and drop", XR_ACTION_TYPE_BOOLEAN_INPUT);
     stickClick = action("stick_click", "Stick click", XR_ACTION_TYPE_BOOLEAN_INPUT);
     menu = action("menu", "Menu", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    haptic = action("haptic", "Haptics", XR_ACTION_TYPE_VIBRATION_OUTPUT);
     const auto both = [&](XrAction a, const char *component) {
       return std::vector<std::pair<XrAction, std::string>>{
           {a, std::string("/user/hand/left/") + component}, {a, std::string("/user/hand/right/") + component}};
     };
     const auto profile = [&](const char *name, std::vector<std::pair<XrAction, std::string>> bindings) {
+      bindings.push_back({haptic, "/user/hand/left/output/haptic"});
+      bindings.push_back({haptic, "/user/hand/right/output/haptic"});
       std::vector<std::pair<XrAction, const char *>> raw;
       for (const auto &[a, p] : bindings) raw.push_back({a, p.c_str()});
       suggest(name, raw);
@@ -444,6 +449,35 @@ void Vr::beginFrame() {
       v.gripOrientation[hand] = normalized({o.x, o.y, o.z, o.w});
     }
   }
+  // The right hand for motion controls, from the game camera (the reference).
+  if (v.haveReference && v.haveBody && v.gripValid[1]) {
+    Vec3 offset;
+    Quat rotation;
+    v.toWorld(v.gripPosition[1], v.gripOrientation[1], offset, rotation);
+    const Vec3 forward = rotate(rotation, {0, 0, -1});
+    input.handValid = true;
+    for (int i = 0; i < 3; ++i) input.handOffset[i] = offset[i], input.handForward[i] = forward[i];
+  }
+  // Buzzes asked for since the last frame.
+  {
+    std::array<float, 2> amplitude{}, seconds{};
+    {
+      std::lock_guard lock(m_mutex);
+      amplitude = v.hapticAmplitude, seconds = v.hapticSeconds;
+      v.hapticAmplitude = v.hapticSeconds = {};
+    }
+    for (int hand = 0; hand < 2; ++hand) {
+      if (!(amplitude[hand] > 0) || !v.haptic) continue;
+      XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO, nullptr};
+      info.action = v.haptic;
+      info.subactionPath = v.hands[hand];
+      XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION, nullptr};
+      vibration.amplitude = std::fmin(1.f, amplitude[hand]);
+      vibration.duration = XrDuration(double(seconds[hand]) * 1e9);
+      vibration.frequency = XR_FREQUENCY_UNSPECIFIED;
+      v.xrApplyHapticFeedback(v.session, &info, reinterpret_cast<const XrHapticBaseHeader *>(&vibration));
+    }
+  }
   bool aimLocated = false;
   Vec3 aimPosition{};
   Quat aimOrientation{0, 0, 0, 1};
@@ -594,6 +628,12 @@ void Vr::setScreen(bool open) { m->screenOpen = open; }
 void Vr::setCanvas(unsigned width, unsigned height) {
   if (width && height) m->canvasAspect = float(height) / float(width);
 }
+void Vr::haptic(int hand, float amplitude, float seconds) {
+  if (hand < 0 || hand > 1 || !std::isfinite(amplitude) || !std::isfinite(seconds)) return;
+  std::lock_guard lock(m_mutex);
+  m->hapticAmplitude[hand] = std::fmax(m->hapticAmplitude[hand], amplitude);
+  m->hapticSeconds[hand] = std::fmax(m->hapticSeconds[hand], std::fmin(seconds, 1.f));
+}
 bool Vr::pointer(float &u, float &v) const {
   if (!m->active || !m->pointerValid) return false;
   u = m->pointerU, v = m->pointerV;
@@ -629,5 +669,6 @@ void Vr::setMenu(bool) {}
 void Vr::setScreen(bool) {}
 void Vr::setCanvas(unsigned, unsigned) {}
 bool Vr::pointer(float &, float &) const { return false; }
+void Vr::haptic(int, float, float) {}
 } // namespace mcrtx::direct
 #endif
