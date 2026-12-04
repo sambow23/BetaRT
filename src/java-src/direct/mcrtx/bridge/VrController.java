@@ -15,6 +15,7 @@ import org.lwjgl.input.Mouse;
  * Right trigger: attack and mine. Left trigger: use and place. Grips: the hotbar slot to the
  * left (left grip) or right (right grip).
  * A: jump. B: sneak. X: inventory. Y: drop. Menu: pause and back. Left stick click: BetaRT settings.
+ * Right stick click: chat.
  * In a screen (a menu) the right controller points at the UI panel and its trigger clicks.
  */
 public final class VrController {
@@ -24,7 +25,8 @@ public final class VrController {
     private static final int KEY_W = 17, KEY_A = 30, KEY_S = 31, KEY_D = 32, KEY_SPACE = 57, KEY_SHIFT = 42,
         KEY_E = 18, KEY_Q = 16, KEY_ESCAPE = 1;
     // Native VrButton bits.
-    private static final int BUTTON_A = 1, BUTTON_B = 2, BUTTON_X = 4, BUTTON_Y = 8, BUTTON_LEFT_STICK = 16, BUTTON_MENU = 64;
+    private static final int BUTTON_A = 1, BUTTON_B = 2, BUTTON_X = 4, BUTTON_Y = 8, BUTTON_LEFT_STICK = 16, BUTTON_RIGHT_STICK = 32, BUTTON_MENU = 64;
+    private static final int KEY_T = 20;
     private static final int KEY_ALT = 56, KEY_B = 48;
     private static boolean screenSent;
 
@@ -102,6 +104,7 @@ public final class VrController {
         // Presses: inventory (X, also closes it), drop (Y), pause and back (menu).
         pressed(KEY_E, now, BUTTON_X);
         if (inGame) pressed(KEY_Q, now, BUTTON_Y);
+        if (inGame) pressed(KEY_T, now, BUTTON_RIGHT_STICK);
         pressed(KEY_ESCAPE, now, BUTTON_MENU);
         buttons = now;
 

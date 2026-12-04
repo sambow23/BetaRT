@@ -1208,6 +1208,16 @@ void Runtime::framePacket(const Bytes &bytes) {
           for (int c = 0; c < 4; ++c) info.transform.matrix[r][c] = world[c][r];
         info.categoryFlags &= ~uint32_t(REMIXAPI_INSTANCE_CATEGORY_BIT_VIEW_MODEL);
       }
+      // A mirroring transform (vanilla's held blocks and tools: a negative scale)
+      // turns a one-sided mesh's outside into back faces, which rays pass: its
+      // unlit inside showed. Both sides then.
+      {
+        const auto &m = info.transform.matrix;
+        const float det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
+                          m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+                          m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+        if (det < 0) info.doubleSided = 1;
+      }
       remixapi_InstanceInfoBlendEXT blend = {};
       blend.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BLEND_EXT;
       blend.pNext = &identity;
