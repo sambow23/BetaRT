@@ -458,6 +458,13 @@ void Vr::beginFrame() {
     input.handValid = true;
     for (int i = 0; i < 3; ++i) input.handOffset[i] = offset[i], input.handForward[i] = forward[i];
   }
+  if (v.haveHead && v.haveReference && v.haveBody) {
+    Vec3 offset;
+    Quat rotation;
+    v.toWorld(v.headPosition, v.headOrientation, offset, rotation);
+    input.headValid = true;
+    for (int i = 0; i < 3; ++i) input.headOffset[i] = offset[i];
+  }
   // Buzzes asked for since the last frame.
   {
     std::array<float, 2> amplitude{}, seconds{};

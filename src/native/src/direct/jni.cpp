@@ -87,7 +87,8 @@ JNIEXPORT jfloatArray JNICALL Java_mcrtx_bridge_DirectBridge_nVrInput(JNIEnv *en
                              in.grip[0], in.grip[1], float(in.buttons), in.headYaw,
                              in.pointerValid ? 1.f : 0.f, in.pointerU, in.pointerV,
                              in.handValid ? 1.f : 0.f, in.handOffset[0], in.handOffset[1], in.handOffset[2],
-                             in.handForward[0], in.handForward[1], in.handForward[2]};
+                             in.handForward[0], in.handForward[1], in.handForward[2],
+                             in.headValid ? 1.f : 0.f, in.headOffset[0], in.headOffset[1], in.headOffset[2]};
     jfloatArray result = env->NewFloatArray(jsize(std::size(values)));
     if (result) env->SetFloatArrayRegion(result, 0, jsize(std::size(values)), values);
     return result;

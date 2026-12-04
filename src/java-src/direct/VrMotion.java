@@ -14,6 +14,10 @@ import java.util.List;
  * - Swung through a block as fast: a chop, the attack held on that block for a few
  *   ticks (vanilla's mining: its speed, tools, creative breaking).
  * - Pushed into a door, trapdoor, lever or button: used once (as a right click).
+ * - Food brought to the mouth: eaten (b1.7.3 eats at once, as a right click in the air).
+ *
+ * Chops on one block within KEEP_NANOS of each other keep its mining progress (the
+ * controller's reset waits: keepMining, patched in).
  *
  * Each through the game's own clicks with the struck thing as what the player looks
  * at. A swing counts once; the hand slows to half the speed before the next. The
@@ -25,14 +29,21 @@ final class VrMotion {
     // Vanilla block ids: wooden door, lever, stone button, trapdoor.
     private static final int DOOR = 64, LEVER = 69, BUTTON = 77, TRAPDOOR = 96;
     private static final long CHOP_NANOS = 250_000_000L; // the attack held per chop (5 ticks)
+    private static final long KEEP_NANOS = 1_500_000_000L; // a chop's progress kept for the next
+    private static long keepUntil;
+    private static boolean nearMouth;
+    private static long ateAt;
 
     private static double lastX, lastY, lastZ;
     private static long lastNanos;
     private static boolean tracking, swingArmed = true, touching;
     private static int touchX, touchY, touchZ;
     // The block being chopped: the game looks at it while the chop's attack is held.
-    private static vf chopping;
+    private static vf chopping, chopTarget;
     private static long chopUntil;
+
+    /** The survival controllers' progress reset (patched): skipped between chops. */
+    public static boolean keepMining() { return System.nanoTime() < keepUntil; }
 
     /** After the game picks what the player looks at (DirectGameClient.render), once a frame. */
     static void update(Minecraft game) {
@@ -42,10 +53,14 @@ final class VrMotion {
         if (!usable) {
             tracking = false;
             touching = false;
+            nearMouth = false;
+            keepUntil = 0;
             endChop();
             return;
         }
         long now = System.nanoTime();
+        // A broken block ends its session.
+        if (now < keepUntil && chopTarget != null && game.f.a(chopTarget.b, chopTarget.c, chopTarget.d) == 0) keepUntil = 0;
         // The chop's block stays what the player looks at while its attack is held.
         if (chopping != null) {
             if (now < chopUntil && game.f.a(chopping.b, chopping.c, chopping.d) != 0) game.y = chopping;
@@ -57,6 +72,19 @@ final class VrMotion {
         boolean tool = held != null && held.c >= 256 && held.c < gm.c.length && gm.c[held.c] != null && gm.c[held.c].b();
         double reach = tool ? .45 : .08;
         double[] camera = DirectRenderer.cameraPosition();
+        // Food at the mouth (a little below and in front of the eyes): eaten, once per
+        // approach and at most every 0.6 s.
+        if (in.length >= 28 && in[24] != 0) {
+            double mx = in[25], my = in[26] - .08, mz = in[27];
+            double hx = in[18] - mx, hy = in[19] - my, hz = in[20] - mz;
+            boolean near = hx * hx + hy * hy + hz * hz < .2 * .2;
+            if (near && !nearMouth && held != null && held.c < gm.c.length && gm.c[held.c] instanceof yw && now - ateAt > 600_000_000L) {
+                click(game, null, 1);
+                ateAt = now;
+                buzz(.5f, .12f);
+            }
+            nearMouth = near;
+        }
         double x = camera[0] + in[18] + in[21] * reach;
         double y = camera[1] + in[19] + in[22] * reach;
         double z = camera[2] + in[20] + in[23] * reach;
@@ -106,7 +134,9 @@ final class VrMotion {
         if (swung) {
             // A chop: the attack held on this block (VrController holds the button).
             chopping = block;
+            chopTarget = block;
             chopUntil = now + CHOP_NANOS;
+            keepUntil = now + KEEP_NANOS;
             game.y = block;
             VrController.holdAttack(chopUntil);
             swingArmed = false;

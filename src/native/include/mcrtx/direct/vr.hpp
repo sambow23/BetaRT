@@ -35,6 +35,9 @@ struct VrInput {
   // position (world axes, blocks), and its forward (-z: along the fist) in the world.
   bool handValid = false;
   std::array<float, 3> handOffset{}, handForward{};
+  // The head (eating): its position from the game camera's (world axes, blocks).
+  bool headValid = false;
+  std::array<float, 3> headOffset{};
 };
 enum VrButton : std::uint32_t {
   VrButtonA = 1,          // right primary (A)

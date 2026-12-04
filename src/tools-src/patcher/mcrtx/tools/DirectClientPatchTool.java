@@ -132,6 +132,14 @@ public final class DirectClientPatchTool implements Opcodes {
                 end.add(new MethodInsnNode(INVOKESTATIC,R,"endViewModel","()V",false));
                 end.add(new MethodInsnNode(INVOKESTATIC,"DirectGameClient","vrLeftHand","()V",false));beforeReturns(method,end);
             }
+            // VR motion controls: chops on one block keep its progress between them (the
+            // controllers reset it every tick the attack is not held).
+            if((node.name.equals("os")||node.name.equals("xk"))&&signature.equals("a()V")){
+                InsnList keep=new InsnList();LabelNode reset=new LabelNode();
+                keep.add(new MethodInsnNode(INVOKESTATIC,"VrMotion","keepMining","()Z",false));
+                keep.add(new JumpInsnNode(IFEQ,reset));keep.add(new InsnNode(RETURN));keep.add(reset);
+                method.instructions.insert(keep);
+            }
             // VR: after the first-person arm, what it holds (as the third person's).
             if(node.name.equals("ds")&&signature.equals("b()V"))beforeReturns(method,callThis("DirectGameClient","vrHeldItem","(Lds;)V"));
             for(AbstractInsnNode instruction:method.instructions.toArray()) {
