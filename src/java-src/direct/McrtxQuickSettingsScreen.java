@@ -68,6 +68,8 @@ public final class McrtxQuickSettingsScreen extends da {
         scrollControls.clear();
         selectorRows.clear();
         activeCategory = McrtxSettingsStore.getQuickSettingsCategory();
+        if (activeCategory == McrtxSettingsStore.CATEGORY_VR && !mcrtx.bridge.VrController.active())
+            activeCategory = McrtxSettingsStore.DEFAULT_CATEGORY;
         nextControlY = PANEL_TOP + HEADER_HEIGHT + CONTROL_GAP;
 
         addCategorySelectorControls();
@@ -339,6 +341,9 @@ public final class McrtxQuickSettingsScreen extends da {
     private void cycleCategory(int delta) {
         int count = McrtxSettingsStore.CATEGORY_COUNT;
         activeCategory = (activeCategory + delta + count) % count;
+        // VR's only while VR is active.
+        if (activeCategory == McrtxSettingsStore.CATEGORY_VR && !mcrtx.bridge.VrController.active())
+            activeCategory = (activeCategory + delta + count) % count;
         McrtxSettingsStore.setQuickSettingsCategory(activeCategory);
     }
 

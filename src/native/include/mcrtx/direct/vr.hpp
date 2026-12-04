@@ -23,6 +23,7 @@ struct VrInput {
   bool active = false;
   bool aimValid = false;
   float aimYaw = 0, aimPitch = 0;   // the right controller's aim, Minecraft degrees
+  float headYaw = 0;                // where the head faces, Minecraft degrees
   std::array<float, 2> move{};      // left stick: x right, y forward
   std::array<float, 2> turn{};      // right stick
   std::array<float, 2> trigger{};   // left, right
@@ -60,6 +61,8 @@ public:
   // A hand's grip in the world (column-major, camera axes: -z forward along the
   // hand), from the last composed world camera; false when it is not tracked.
   bool hand(int hand, float world[4][4]) const;
+  // The right stick's turning (the settings menu): snap by an angle, or smooth.
+  void setTurning(bool smooth, float snapDegrees, float smoothDegreesPerSecond);
 
 private:
   struct Impl;

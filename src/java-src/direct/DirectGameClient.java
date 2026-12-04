@@ -91,6 +91,7 @@ public final class DirectGameClient {
         Minecraft game=renderer.j;if(game.i==null)game.i=game.h;
         mcrtx.bridge.VrController.aim(game); // VR: the right controller aims the picking below.
         renderer.a(partial); // Ray picking remains gameplay-owned.
+        mcrtx.bridge.VrController.walkDirection(game); // VR: then the yaw walking takes (head or hand).
         ls camera=game.i;
         DirectGameWorld.originX=camera.bl+(camera.aM-camera.bl)*partial;
         DirectGameWorld.originY=camera.bm+(camera.aN-camera.bm)*partial;

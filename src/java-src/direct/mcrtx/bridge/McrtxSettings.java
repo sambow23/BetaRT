@@ -139,13 +139,36 @@ public final class McrtxSettings {
     public static final Range BLOCK_OUTLINE_INTENSITY = new Range("MCRTX_BLOCK_OUTLINE_EMISSIVE_INTENSITY", "Outline Intensity", "", 0, 1000, 450, 100).under(BLOCK_OUTLINE);
     public static int blockOutlineStyle() { return Integer.parseInt(BLOCK_OUTLINE_STYLE.stored[BLOCK_OUTLINE_STYLE.get()]); }
 
+    // VR (VrController, the native VR module): in the menu only while VR is active.
+    public static final Choice VR_WALK = new Choice("MCRTX_VR_WALK", "Walk Direction",
+        new String[] {"Head", "Right Hand"}, new String[] {"head", "hand"}, 0, null, null);
+    public static final Choice VR_TURN = new Choice("MCRTX_VR_TURN", "Turning",
+        new String[] {"Snap", "Smooth"}, new String[] {"snap", "smooth"}, 0, null, null);
+    public static final Range VR_SNAP_ANGLE = new Range("MCRTX_VR_SNAP_ANGLE", "Snap Angle", " deg", 10, 90, 30);
+    public static final Range VR_SMOOTH_SPEED = new Range("MCRTX_VR_SMOOTH_SPEED", "Smooth Turn Speed", " deg/s", 30, 360, 120);
+    public static final Range VR_HAND_YAW = new Range("MCRTX_VR_HAND_YAW", "Hand Yaw", " deg", -180, 180, -90);
+    public static final Range VR_HAND_PITCH = new Range("MCRTX_VR_HAND_PITCH", "Hand Pitch", " deg", -180, 180, 0);
+    public static final Range VR_HAND_ROLL = new Range("MCRTX_VR_HAND_ROLL", "Hand Roll", " deg", -180, 180, 0);
+    public static final Range VR_HAND_SIZE = new Range("MCRTX_VR_HAND_SIZE", "Hand Size", "", 10, 150, 50, 100);
+    public static final Range VR_HAND_X = new Range("MCRTX_VR_HAND_X", "Hand Right", " cm", -50, 50, 0);
+    public static final Range VR_HAND_Y = new Range("MCRTX_VR_HAND_Y", "Hand Up", " cm", -50, 50, 0);
+    public static final Range VR_HAND_Z = new Range("MCRTX_VR_HAND_Z", "Hand Back", " cm", -50, 50, 0);
+    /** What the native VR module takes (renderer control 11). */
+    public static String vrControl() {
+        return VR_HAND_X.get() / 100f + "," + VR_HAND_Y.get() / 100f + "," + VR_HAND_Z.get() / 100f + ","
+            + VR_HAND_YAW.get() + "," + VR_HAND_PITCH.get() + "," + VR_HAND_ROLL.get() + "," + VR_HAND_SIZE.value() + ","
+            + VR_TURN.get() + "," + VR_SNAP_ANGLE.get() + "," + VR_SMOOTH_SPEED.get();
+    }
+
     public static final Object[] GAMEPLAY = {GAMEPLAY_FOV, VIEW_MODEL_FOV, PLAYER_SHADOWS, FIRST_PERSON_BODY,
         FIRST_PERSON_BODY_CAMERA_HEIGHT, FIRST_PERSON_BODY_CAMERA_FORWARD, HELD_TORCH_LIGHTS,
         LIGHT_LEVEL_OVERLAY, BLOCK_OUTLINE, BLOCK_OUTLINE_STYLE, BLOCK_OUTLINE_INTENSITY};
     public static final Object[] GRAPHICS = {UPSCALER, UPSCALER_PRESET, RAY_RECONSTRUCTION, SKY, GAME_RAIN,
         AERIAL_PERSPECTIVE, AERIAL_PERSPECTIVE_STRENGTH, AERIAL_PERSPECTIVE_SHADOW};
     public static final Object[] DEBUG = {DYNAMIC_ENTITIES, LIVING_ENTITIES, ITEM_ENTITIES};
-    private static final Object[][] ALL = {GAMEPLAY, GRAPHICS, DEBUG};
+    public static final Object[] VR = {VR_WALK, VR_TURN, VR_SNAP_ANGLE, VR_SMOOTH_SPEED, VR_HAND_YAW, VR_HAND_PITCH,
+        VR_HAND_ROLL, VR_HAND_SIZE, VR_HAND_X, VR_HAND_Y, VR_HAND_Z};
+    private static final Object[][] ALL = {GAMEPLAY, GRAPHICS, DEBUG, VR};
 
     private McrtxSettings() {
     }

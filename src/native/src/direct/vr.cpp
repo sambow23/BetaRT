@@ -131,6 +131,9 @@ struct Vr::Impl {
   bool haveBody = false;
   float bodyYaw = 0;
   bool turnArmed = true;
+  bool smoothTurn = false;
+  float snapAngle = 3.14159265f / 6, smoothSpeed = 2.0943951f; // radians, radians per second
+  int64_t lastDisplayTime = 0;
   VrInput input;
 
   template<class F> bool load(const char *name, F &out) {
@@ -388,13 +391,25 @@ void Vr::beginFrame() {
   if (v.booleanState(v.stickClick, 1)) input.buttons |= VrButtonRightStick;
   if (v.booleanState(v.menu, 0) || v.booleanState(v.menu, 1)) input.buttons |= VrButtonMenu;
 
-  // Snap turn: 30 degrees per push of the right stick.
+  // Turning with the right stick: a step per push, or smoothly while held.
   const float x = input.turn[0];
-  if (v.turnArmed && std::fabs(x) > .7f) {
-    v.bodyYaw -= (x > 0 ? 1.f : -1.f) * 3.14159265f / 6;
+  const float seconds = v.lastDisplayTime ? std::fmin(float(frame.displayTime - v.lastDisplayTime) * 1e-9f, .1f) : 0;
+  v.lastDisplayTime = frame.displayTime;
+  if (v.smoothTurn) {
+    if (std::fabs(x) > .2f) v.bodyYaw -= x * v.smoothSpeed * std::fmax(seconds, 0.f);
+  } else if (v.turnArmed && std::fabs(x) > .7f) {
+    v.bodyYaw -= (x > 0 ? 1.f : -1.f) * v.snapAngle;
     v.turnArmed = false;
   } else if (std::fabs(x) < .3f) {
     v.turnArmed = true;
+  }
+  // Where the head faces in the world (walking that way, VrController).
+  if (v.haveHead && v.haveReference) {
+    Vec3 offset;
+    Quat rotation;
+    v.toWorld(v.headPosition, v.headOrientation, offset, rotation);
+    const Vec3 d = rotate(rotation, {0, 0, -1});
+    input.headYaw = std::atan2(-d[0], d[2]) * 57.2957795f;
   }
 
   // The right controller's aim in the world, as Minecraft's yaw and pitch
@@ -482,6 +497,12 @@ bool Vr::hand(int hand, float world[4][4]) const {
   return true;
 }
 
+void Vr::setTurning(bool smooth, float snapDegrees, float smoothDegreesPerSecond) {
+  m->smoothTurn = smooth;
+  m->snapAngle = std::fmax(5.f, std::fmin(180.f, snapDegrees)) * 3.14159265f / 180;
+  m->smoothSpeed = std::fmax(10.f, std::fmin(720.f, smoothDegreesPerSecond)) * 3.14159265f / 180;
+}
+
 VrInput Vr::input() const {
   std::lock_guard lock(m_mutex);
   return m ? m->input : VrInput{};
@@ -500,5 +521,6 @@ void Vr::beginFrame() {}
 void Vr::composeView(float[4][4], bool) {}
 VrInput Vr::input() const { return {}; }
 bool Vr::hand(int, float[4][4]) const { return false; }
+void Vr::setTurning(bool, float, float) {}
 } // namespace mcrtx::direct
 #endif

@@ -27,6 +27,7 @@ public final class VrController {
     /** The game (DirectGameClient.started): b1.7.3 keeps no static instance. */
     public static Minecraft game;
     private static float[] input;
+    private static String sentSettings;
     private static boolean wasActive, hotbarArmed = true;
     private static int buttons;
     private static final boolean[] keys = new boolean[256], mouse = new boolean[2];
@@ -62,6 +63,11 @@ public final class VrController {
             return;
         }
         wasActive = true;
+        // The VR settings to the native side when they change (and once at the start).
+        if (polls % 15 == 1) {
+            String settings = McrtxSettings.vrControl();
+            if (!settings.equals(sentSettings) && DirectBridge.control(11, 0, 0, 0, settings)) sentSettings = settings;
+        }
         boolean inGame = game == null || game.r == null; // no screen open
         float moveX = input[4], moveY = input[5], turnY = input[7];
         float leftTrigger = input[8], rightTrigger = input[9], rightGrip = input[11];
@@ -91,6 +97,18 @@ public final class VrController {
         } else if (Math.abs(turnY) < .3f) {
             hotbarArmed = true;
         }
+    }
+
+    /**
+     * After the picking: the yaw the game walks by until the next frame's aim (the tick in
+     * between moves the player). Head: where the head faces; right hand: the aim's, kept.
+     */
+    public static void walkDirection(Minecraft game) {
+        if (input == null || game == null || game.h == null || game.r != null) return;
+        if (McrtxSettings.VR_WALK.get() != 0) return;
+        float yaw = input[13];
+        yaw += Math.round((game.h.aS - yaw) / 360f) * 360f;
+        game.h.aS = game.h.aU = yaw;
     }
 
     /** Before the game picks what the player looks at: the right controller's aim. */

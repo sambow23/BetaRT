@@ -147,10 +147,24 @@ std::array<std::uint64_t, 4> Runtime::counts() const {
   return {m_mailbox.published(), m_fresh.load(), m_presented.load(), m_mailbox.replaced()};
 }
 
+void Runtime::handAdjust(const float h[7]) {
+  const float d = 3.14159265f / 180, y = h[3] * d, p = h[4] * d, r = h[5] * d;
+  const float cy = std::cos(y), sy = std::sin(y), cp = std::cos(p), sp = std::sin(p), cr = std::cos(r), sr = std::sin(r);
+  // Ry * Rx * Rz, scaled, columns.
+  const float rotation[3][3] = {{cy * cr + sy * sp * sr, cp * sr, -sy * cr + cy * sp * sr},
+                                {-cy * sr + sy * sp * cr, cp * cr, sy * sr + cy * sp * cr},
+                                {sy * cp, -sp, cy * cp}};
+  for (int c = 0; c < 3; ++c) {
+    for (int row = 0; row < 3; ++row) m_handAdjust[c][row] = rotation[c][row] * h[6];
+    m_handAdjust[c][3] = 0;
+  }
+  m_handAdjust[3][0] = h[0]; m_handAdjust[3][1] = h[1]; m_handAdjust[3][2] = h[2]; m_handAdjust[3][3] = 1;
+}
+
 bool Runtime::control(unsigned operation, int value, float x, float y, std::string text) {
   std::lock_guard lock(m_mutex);
   if (!m_running || m_controls.size() >= 1024 || !std::isfinite(x) || !std::isfinite(y)) return false;
-  if (operation < 1 || operation > 10) return false;
+  if (operation < 1 || operation > 11) return false;
   m_controls.push_back([this, operation, value, x, y, text = std::move(text)] {
     switch (operation) {
     case 1: m_grabRequested = value != 0; break;
@@ -194,6 +208,20 @@ bool Runtime::control(unsigned operation, int value, float x, float y, std::stri
           std::all_of(v.begin(), v.end(), [](float f) { return std::isfinite(f); }) &&
           std::all_of(v.begin() + 3, v.end(), [](float f) { return f >= 0; });
       m_heldLightChanges[value] = {lit, v};
+      m_quietControl = true;
+      break;
+    }
+    case 11: {
+      // The settings menu's VR: "x,y,z,yaw,pitch,roll,scale" for the hand (meters,
+      // degrees), then "smooth,snap degrees,smooth degrees per second" for turning.
+      float h[7], t[3];
+      if (std::sscanf(text.c_str(), "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f", &h[0], &h[1], &h[2], &h[3], &h[4], &h[5], &h[6],
+                      &t[0], &t[1], &t[2]) != 10 ||
+          !std::all_of(h, h + 7, [](float f) { return std::isfinite(f); }) ||
+          !std::all_of(t, t + 3, [](float f) { return std::isfinite(f); }))
+        break;
+      handAdjust(h);
+      m_vr.setTurning(t[0] != 0, t[1], t[2]);
       m_quietControl = true;
       break;
     }
@@ -369,19 +397,11 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
     // With the runtime's XR session (rtx.native.xr.enable): the head and controllers.
     if (m_vr.start(m_library)) {
       // The view model at the hand: x,y,z (meters, grip axes), yaw,pitch,roll (degrees), scale.
-      float h[7] = {0, 0, 0, 0, 0, 0, .5f};
+      float h[7] = {0, 0, 0, -90, 0, 0, .5f};
       const auto text = detail::readEnvironmentVariable("MCRTX_VR_HAND");
       if (!text.empty())
         std::sscanf(text.c_str(), "%f,%f,%f,%f,%f,%f,%f", &h[0], &h[1], &h[2], &h[3], &h[4], &h[5], &h[6]);
-      const float d = 3.14159265f / 180, y = h[3] * d, p = h[4] * d, r = h[5] * d;
-      const float cy = std::cos(y), sy = std::sin(y), cp = std::cos(p), sp = std::sin(p), cr = std::cos(r), sr = std::sin(r);
-      // Ry * Rx * Rz, scaled, columns.
-      const float rotation[3][3] = {{cy * cr + sy * sp * sr, cp * sr, -sy * cr + cy * sp * sr},
-                                    {-cy * sr + sy * sp * cr, cp * cr, sy * sr + cy * sp * cr},
-                                    {sy * cp, -sp, cy * cp}};
-      for (int c = 0; c < 3; ++c)
-        for (int row = 0; row < 3; ++row) m_handAdjust[c][row] = rotation[c][row] * h[6];
-      m_handAdjust[3][0] = h[0]; m_handAdjust[3][1] = h[1]; m_handAdjust[3][2] = h[2]; m_handAdjust[3][3] = 1;
+      handAdjust(h);
     }
     const auto translucentWater = detail::readEnvironmentVariable("MCRTX_WATER_TRANSLUCENT");
     m_translucentWater = translucentWater.empty() || detail::isTruthyEnvValue(translucentWater.c_str());
