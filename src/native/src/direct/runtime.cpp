@@ -307,7 +307,13 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
     if (const auto log = detail::readEnvironmentVariable("MCRTX_NATIVE_LOG"); !log.empty()) {
       HANDLE file = CreateFileA(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, CREATE_ALWAYS,
                                 FILE_ATTRIBUTE_NORMAL, nullptr);
-      if (file != INVALID_HANDLE_VALUE) SetStdHandle(STD_ERROR_HANDLE, file);
+      if (file != INVALID_HANDLE_VALUE) {
+        // SDL writes its log to standard error only with a console attached (a
+        // launcher such as Prism gives none): a hidden one, its error handle the file.
+        if (!GetConsoleWindow() && AllocConsole())
+          if (HWND console = GetConsoleWindow()) ShowWindow(console, SW_HIDE);
+        SetStdHandle(STD_ERROR_HANDLE, file);
+      }
     }
 #endif
     // VR (MCRTX_VR=1, mcrtx-runtime.env): OpenRemix makes its XR session at startup
