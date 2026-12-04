@@ -92,6 +92,7 @@ struct Vr::Impl {
   // The UI panel: mode, the screen, the canvas, and in front its place
   // (fixed when a screen opens).
   bool menuInFront = false, screenOpen = false, frontPlaced = false;
+  int frontAway = 0; // frames the head has faced away from the placed panel
   float canvasAspect = 9.f / 16; // height / width
   Vec3 frontPosition{};
   Quat frontOrientation{0, 0, 0, 1};
@@ -522,7 +523,15 @@ void Vr::beginFrame() {
         v.panelValid = true;
       }
     } else if (v.screenOpen) {
+      // Placed out of view (a screen open before the headset was on, or the user
+      // turned): placed again ahead after half a second.
+      if (v.frontPlaced) {
+        const float away = std::remainder(yawOf(v.headOrientation) - yawOf(v.frontOrientation), 6.2831853f);
+        v.frontAway = std::fabs(away) > 1.22f ? v.frontAway + 1 : 0;
+        if (v.frontAway > 45) v.frontPlaced = false;
+      }
       if (!v.frontPlaced) {
+        v.frontAway = 0;
         const Quat yaw = yawQuat(yawOf(v.headOrientation));
         const Vec3 ahead = rotate(yaw, {0, -.1f, -1.2f});
         v.frontPosition = {v.headPosition[0] + ahead[0], v.headPosition[1] + ahead[1], v.headPosition[2] + ahead[2]};

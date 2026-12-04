@@ -14,7 +14,9 @@ import org.lwjgl.input.Mouse;
  * Left stick: walk (W A S D). Right stick: turns (native).
  * Right trigger: attack and mine. Left trigger: use and place. Grips: the hotbar slot to the
  * left (left grip) or right (right grip).
- * A: jump. B: sneak. X: inventory. Y: drop. Menu: pause and back. Left stick click: BetaRT settings.
+ * A: jump. B: sneak. X: inventory. Y: drop. Left stick click: pause and back (SteamVR keeps the
+ * left menu button on some controllers; it works too where it reaches the game); held half a
+ * second: BetaRT settings.
  * Right stick click: chat.
  * In a screen (a menu) the right controller points at the UI panel and its trigger clicks.
  */
@@ -27,6 +29,8 @@ public final class VrController {
     // Native VrButton bits.
     private static final int BUTTON_A = 1, BUTTON_B = 2, BUTTON_X = 4, BUTTON_Y = 8, BUTTON_LEFT_STICK = 16, BUTTON_RIGHT_STICK = 32, BUTTON_MENU = 64;
     private static final int KEY_T = 20;
+    private static long stickSince;
+    private static boolean stickHeld;
     private static final int KEY_ALT = 56, KEY_B = 48;
     private static boolean screenSent;
 
@@ -97,15 +101,23 @@ public final class VrController {
         // In a screen, the pointer is the cursor (the triggers click where it points).
         if (screen && input.length >= 17 && input[14] != 0)
             Mouse.vrCursor(input[15] * org.lwjgl.opengl.Display.getWidth(), (1 - input[16]) * org.lwjgl.opengl.Display.getHeight());
-        // Left stick click: the BetaRT settings (Alt+B, held as the settings hotkey reads it).
-        boolean settings = (now & BUTTON_LEFT_STICK) != 0;
+        // Left stick click: pause and back (Escape) on release; held half a second, the
+        // BetaRT settings (Alt+B, held as the settings hotkey reads it) instead.
+        boolean stick = (now & BUTTON_LEFT_STICK) != 0;
+        long nanos = System.nanoTime();
+        if (stick && stickSince == 0) stickSince = nanos;
+        boolean settings = stick && nanos - stickSince > 500_000_000L;
+        if (settings) stickHeld = true;
         key(KEY_ALT, settings);
         key(KEY_B, settings);
+        boolean escape = !stick && stickSince != 0 && !stickHeld;
+        if (!stick) { stickSince = 0; stickHeld = false; }
+        key(KEY_ESCAPE, escape || (now & BUTTON_MENU) != 0);
         // Presses: inventory (X, also closes it), drop (Y), pause and back (menu).
         pressed(KEY_E, now, BUTTON_X);
         if (inGame) pressed(KEY_Q, now, BUTTON_Y);
         if (inGame) pressed(KEY_T, now, BUTTON_RIGHT_STICK);
-        pressed(KEY_ESCAPE, now, BUTTON_MENU);
+
         buttons = now;
 
         // Triggers with hysteresis.
