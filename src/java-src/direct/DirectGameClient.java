@@ -37,6 +37,25 @@ public final class DirectGameClient {
     }
     public static void started(Minecraft game){mcrtx.bridge.VrController.game=game;metricsAt=0;frameRates="Direct Remix";DirectGameWorld.reset();DirectGameOverlays.reset();game.m=null;game.z.g=false;game.z.k=false;screen(game);McrtxSettingsCategories.applySavedSettings();}
     public static void screen(Minecraft game){DirectBridge.control(3,game.r!=null?1:0,0,0,null);}
+    /**
+     * VR (after the first-person hand, ItemRenderer.a(F)): the player's arm again for the
+     * left controller. In grip space (meters before the hand size): the fist at the grip,
+     * the arm back along +z, its outside to the left. Vanilla draws its map-holding left
+     * hand with the right arm too.
+     */
+    public static void vrLeftHand(){
+        Minecraft game=mcrtx.bridge.VrController.game;
+        if(!mcrtx.bridge.VrController.active()||game==null||game.h==null)return;
+        if(!DirectRenderer.beginLeftHand())return;
+        DirectTransforms.push();DirectTransforms.loadIdentity();
+        DirectTransforms.translate(0f,0f,-.1f);
+        DirectTransforms.rotate(-90f,1f,0f,0f);
+        DirectTransforms.translate(.375f,-.75f,0f);
+        mcrtx.render.DirectTextures.bind(3553,game.p.a(game.h.bA,game.h.q_()));
+        ((ds)th.a.a(game.h)).b();
+        DirectTransforms.pop();
+        DirectRenderer.endLeftHand();
+    }
     public static void begin(px renderer){
         Minecraft game=renderer.j;Display.poll();frameRates(game);
         int w=Display.getWidth(),h=Display.getHeight();

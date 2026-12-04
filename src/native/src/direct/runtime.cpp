@@ -159,6 +159,7 @@ void Runtime::handAdjust(const float h[7]) {
     m_handAdjust[c][3] = 0;
   }
   m_handAdjust[3][0] = h[0]; m_handAdjust[3][1] = h[1]; m_handAdjust[3][2] = h[2]; m_handAdjust[3][3] = 1;
+  m_handScale = h[6];
 }
 
 bool Runtime::control(unsigned operation, int value, float x, float y, std::string text) {
@@ -1129,7 +1130,25 @@ void Runtime::framePacket(const Bytes &bytes) {
       // held item, 0.56 right, 0.52 down, 0.72 ahead) at the grip, its animations
       // (swing, equip) about it. A world instance from then on.
       float hand[4][4];
-      if (m_vr.active() && (info.categoryFlags & REMIXAPI_INSTANCE_CATEGORY_BIT_VIEW_MODEL) && m_vr.hand(1, hand)) {
+      // The left arm (DirectGameClient.vrLeftHand): drawn in the left grip's space.
+      constexpr uint32_t leftHand = 1u << 30;
+      if (info.categoryFlags & leftHand) {
+        info.categoryFlags &= ~leftHand;
+        if (m_vr.active() && m_vr.hand(0, hand)) {
+          float model[4][4] = {};
+          for (int c = 0; c < 4; ++c)
+            for (int r = 0; r < 4; ++r)
+              model[c][r] = r < 3 ? info.transform.matrix[r][c] * (c < 3 ? m_handScale : 1.f) : (c == 3 ? 1.f : 0.f);
+          for (int c = 0; c < 3; ++c) model[3][c] *= m_handScale;
+          for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 4; ++c) {
+              float sum = 0;
+              for (int k = 0; k < 4; ++k) sum += hand[k][r] * model[c][k];
+              info.transform.matrix[r][c] = sum;
+            }
+          info.categoryFlags &= ~uint32_t(REMIXAPI_INSTANCE_CATEGORY_BIT_VIEW_MODEL);
+        }
+      } else if (m_vr.active() && (info.categoryFlags & REMIXAPI_INSTANCE_CATEGORY_BIT_VIEW_MODEL) && m_vr.hand(1, hand)) {
         float model[4][4] = {}, anchored[4][4] = {}, viewed[4][4] = {}, world[4][4] = {};
         for (int c = 0; c < 4; ++c)
           for (int r = 0; r < 4; ++r) model[c][r] = r < 3 ? info.transform.matrix[r][c] : (c == 3 ? 1.f : 0.f);

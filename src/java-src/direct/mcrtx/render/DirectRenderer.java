@@ -75,6 +75,14 @@ public final class DirectRenderer {
     /** Around vanilla's first-person hand/item (ra.a(F)); its overlays (ra.b) stay raster. */
     public static void beginViewModel(){if(TRACE_VIEW_MODEL&&layer==2&&entity==null){beginEntity(VIEW_MODEL_OWNER,true);viewModelBody=true;}}
     public static void endViewModel(){if(viewModelBody){viewModelBody=false;endEntity();}}
+    // VR: the left arm, its own traced instance, tagged for the left grip.
+    private static final Object LEFT_HAND_OWNER=new Object();
+    private static boolean leftHand;
+    public static boolean beginLeftHand(){
+        if(!TRACE_VIEW_MODEL||layer!=2||entity!=null)return false;
+        beginEntity(LEFT_HAND_OWNER,true);viewModelBody=true;leftHand=true;return true;
+    }
+    public static void endLeftHand(){leftHand=false;endViewModel();}
     public static void beginRasterEffect(){++rasterEffectDepth;}
     public static void endRasterEffect(){if(rasterEffectDepth>0)--rasterEffectDepth;}
     private static long instanceIdentity(Mesh mesh){
@@ -267,7 +275,8 @@ public final class DirectRenderer {
         for (int row = 0; row < 3; ++row)
             for (int column = 0; column < 4; ++column) frame.number(model[column * 4 + row]);
         // Category masks retain the public Remix 0.1003 values.
-        frame.integer((layer == 1 ? DirectConstants.SKY : layer == 2 ? DirectConstants.VIEW_MODEL : 0)|(polygonOffset?1<<12:0)|category);
+        frame.integer((layer == 1 ? DirectConstants.SKY : layer == 2 ? DirectConstants.VIEW_MODEL : 0)|(polygonOffset?1<<12:0)|category
+            |(leftHand&&layer==2?DirectConstants.VR_LEFT_HAND:0));
         frame.integer(cullEnabled ? 0 : 1); frame.integer(color);
         frame.integer(alphaEnabled ? alphaCompare : 7); frame.integer(alphaReference);
         frame.integer(blendEnabled ? 1 : 0); frame.integer(sourceBlend); frame.integer(destinationBlend);

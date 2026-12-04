@@ -120,6 +120,7 @@ private:
   float m_viewModelView[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
   // MCRTX_VR_HAND: the hand at the grip, as offset (meters), yaw pitch roll (degrees), scale.
   float m_handAdjust[4][4] = {};
+  float m_handScale = .5f; // the hand size (MCRTX_VR_HAND's last value), also the left arm's
   // x,y,z (meters, grip axes), yaw,pitch,roll (degrees), scale.
   void handAdjust(const float h[7]);
   // Textures whose pixels are rewritten in place (Op::UpdateTexture). Without

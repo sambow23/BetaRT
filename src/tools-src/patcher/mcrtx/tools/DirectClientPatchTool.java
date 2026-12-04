@@ -126,7 +126,8 @@ public final class DirectClientPatchTool implements Opcodes {
             }
             if(node.name.equals("ra")&&signature.equals("a(F)V")){
                 method.instructions.insert(new MethodInsnNode(INVOKESTATIC,R,"beginViewModel","()V",false));
-                InsnList end=new InsnList();end.add(new MethodInsnNode(INVOKESTATIC,R,"endViewModel","()V",false));beforeReturns(method,end);
+                InsnList end=new InsnList();end.add(new MethodInsnNode(INVOKESTATIC,R,"endViewModel","()V",false));
+                end.add(new MethodInsnNode(INVOKESTATIC,"DirectGameClient","vrLeftHand","()V",false));beforeReturns(method,end);
             }
             for(AbstractInsnNode instruction:method.instructions.toArray()) {
                 if(!(instruction instanceof MethodInsnNode))continue;
