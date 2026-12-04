@@ -18,7 +18,9 @@ public final class McrtxSettingsStore {
     public static final int CATEGORY_GRAPHICS = 1;
     public static final int CATEGORY_DEBUG = 2;
     public static final int CATEGORY_MATERIAL = 3;
-    public static final int CATEGORY_COUNT = CATEGORY_MATERIAL + 1;
+    /** Shown only while VR is active (VrController). */
+    public static final int CATEGORY_VR = CATEGORY_MATERIAL + 1;
+    public static final int CATEGORY_COUNT = CATEGORY_VR + 1;
     public static final int DEFAULT_CATEGORY = CATEGORY_GAMEPLAY;
 
     private static final String QUICK_SETTINGS_CATEGORY_KEY = "MCRTX_QUICK_SETTINGS_CATEGORY";

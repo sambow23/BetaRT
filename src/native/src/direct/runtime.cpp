@@ -147,10 +147,25 @@ std::array<std::uint64_t, 4> Runtime::counts() const {
   return {m_mailbox.published(), m_fresh.load(), m_presented.load(), m_mailbox.replaced()};
 }
 
+void Runtime::handAdjust(const float h[7]) {
+  const float d = 3.14159265f / 180, y = h[3] * d, p = h[4] * d, r = h[5] * d;
+  const float cy = std::cos(y), sy = std::sin(y), cp = std::cos(p), sp = std::sin(p), cr = std::cos(r), sr = std::sin(r);
+  // Ry * Rx * Rz, scaled, columns.
+  const float rotation[3][3] = {{cy * cr + sy * sp * sr, cp * sr, -sy * cr + cy * sp * sr},
+                                {-cy * sr + sy * sp * cr, cp * cr, sy * sr + cy * sp * cr},
+                                {sy * cp, -sp, cy * cp}};
+  for (int c = 0; c < 3; ++c) {
+    for (int row = 0; row < 3; ++row) m_handAdjust[c][row] = rotation[c][row] * h[6];
+    m_handAdjust[c][3] = 0;
+  }
+  m_handAdjust[3][0] = h[0]; m_handAdjust[3][1] = h[1]; m_handAdjust[3][2] = h[2]; m_handAdjust[3][3] = 1;
+  m_handScale = h[6];
+}
+
 bool Runtime::control(unsigned operation, int value, float x, float y, std::string text) {
   std::lock_guard lock(m_mutex);
   if (!m_running || m_controls.size() >= 1024 || !std::isfinite(x) || !std::isfinite(y)) return false;
-  if (operation < 1 || operation > 10) return false;
+  if (operation < 1 || operation > 12) return false;
   m_controls.push_back([this, operation, value, x, y, text = std::move(text)] {
     switch (operation) {
     case 1: m_grabRequested = value != 0; break;
@@ -197,6 +212,30 @@ bool Runtime::control(unsigned operation, int value, float x, float y, std::stri
       m_quietControl = true;
       break;
     }
+    case 11: {
+      // The settings menu's VR: "x,y,z,yaw,pitch,roll,scale" for the hand (meters,
+      // degrees), then "smooth,snap degrees,smooth degrees per second" for turning.
+      float h[7], t[3], menu = 0;
+      if (std::sscanf(text.c_str(), "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f,%f", &h[0], &h[1], &h[2], &h[3], &h[4], &h[5], &h[6],
+                      &t[0], &t[1], &t[2], &menu) < 10 ||
+          !std::all_of(h, h + 7, [](float f) { return std::isfinite(f); }) ||
+          !std::all_of(t, t + 3, [](float f) { return std::isfinite(f); }))
+        break;
+      handAdjust(h);
+      m_vr.setTurning(t[0] != 0, t[1], t[2]);
+      m_vr.setMenu(menu != 0);
+      m_quietControl = true;
+      break;
+    }
+    case 12:
+      // VR: a screen (a menu) is open (value), for the UI panel and its pointer.
+      m_vr.setScreen(value != 0);
+      break;
+    case 13:
+      // VR: a controller's buzz (value: 0 left, 1 right; x amplitude, y seconds).
+      m_vr.haptic(value, x, y);
+      m_quietControl = true;
+      break;
     }
   });
   return true;
@@ -267,6 +306,31 @@ bool Runtime::events() {
 
 void Runtime::run(std::filesystem::path library, unsigned width, unsigned height) {
   try {
+#if defined(_WIN32)
+    // MCRTX_NATIVE_LOG=path: the runtime's log (SDL writes to the process's standard
+    // error handle) and the VR module's in a file, for launchers that keep the console.
+    if (const auto log = detail::readEnvironmentVariable("MCRTX_NATIVE_LOG"); !log.empty()) {
+      HANDLE file = CreateFileA(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, CREATE_ALWAYS,
+                                FILE_ATTRIBUTE_NORMAL, nullptr);
+      if (file != INVALID_HANDLE_VALUE) {
+        // SDL writes its log to standard error only with a console attached (a
+        // launcher such as Prism gives none): a hidden one, its error handle the file.
+        if (!GetConsoleWindow() && AllocConsole())
+          if (HWND console = GetConsoleWindow()) ShowWindow(console, SW_HIDE);
+        SetStdHandle(STD_ERROR_HANDLE, file);
+      }
+    }
+#endif
+    // VR (MCRTX_VR=1, mcrtx-runtime.env): OpenRemix makes its XR session at startup
+    // (REMIX_XR, which it reads from the process's environment when it starts).
+    if (detail::isTruthyEnvValue(detail::readEnvironmentVariable("MCRTX_VR").c_str())) {
+#if defined(_WIN32)
+      SetEnvironmentVariableA("REMIX_XR", "1");
+#else
+      setenv("REMIX_XR", "1", 1);
+#endif
+    }
+    detail::exportRuntimeEnvironment();
     const auto loadResult = remixapi_lib_loadRemixDllAndInitialize(library.c_str(), &m_api, &m_library);
 #if !defined(_WIN32)
     if (loadResult == REMIXAPI_ERROR_CODE_LOAD_LIBRARY_FAILURE) {
@@ -348,6 +412,15 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
 #if defined(_WIN32)
     adoptWindow(width, height);
 #endif
+    // With the runtime's XR session (rtx.native.xr.enable): the head and controllers.
+    if (m_vr.start(m_library)) {
+      // The view model at the hand: x,y,z (meters, grip axes), yaw,pitch,roll (degrees), scale.
+      float h[7] = {0, 0, 0, -90, 0, 0, .5f};
+      const auto text = detail::readEnvironmentVariable("MCRTX_VR_HAND");
+      if (!text.empty())
+        std::sscanf(text.c_str(), "%f,%f,%f,%f,%f,%f,%f", &h[0], &h[1], &h[2], &h[3], &h[4], &h[5], &h[6]);
+      handAdjust(h);
+    }
     const auto translucentWater = detail::readEnvironmentVariable("MCRTX_WATER_TRANSLUCENT");
     m_translucentWater = translucentWater.empty() || detail::isTruthyEnvValue(translucentWater.c_str());
     m_underwaterColor = kUnderwaterTransmittance;
@@ -586,7 +659,9 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
 #endif
       const bool temporal = denoising.redrawRequested != 0 || lightingRedraw;
       if (state.minimized || !state.drawableWidth || !state.drawableHeight) continue;
-      if (m_lastFrame && (m_pendingSequence != m_lastSequence || terrainChanged || redraw || accumulation || tracing.redrawRequested || temporal)) {        MCRTX_PERF_CPU_SCOPE(perf::Side::Native, "direct.frame");
+      // VR redraws every headset frame: the head moves the camera (beginFrame paces it).
+      if (m_lastFrame && (m_vr.active() || m_pendingSequence != m_lastSequence || terrainChanged || redraw || accumulation || tracing.redrawRequested || temporal)) {
+        m_vr.beginFrame();        MCRTX_PERF_CPU_SCOPE(perf::Side::Native, "direct.frame");
         framePacket(*m_lastFrame);
         drawTerrain();
         check(m_api.DrawLightInstance(m_daylight));
@@ -728,6 +803,7 @@ void Runtime::run(std::filesystem::path library, unsigned width, unsigned height
   m_running = false;
   m_mailbox.stop();
   m_terrain.clear();
+  m_vr.stop();
   if (m_library) remixapi_lib_shutdownAndUnloadRemixDll(&m_api, m_library);
   m_library = nullptr;
   m_api = {};
@@ -986,6 +1062,7 @@ void Runtime::framePacket(const Bytes &bytes) {
       for (auto &column : info.view) for (float &v : column) v = data.read<float>();
       for (auto &column : info.projection) for (float &v : column) v = data.read<float>();
       if (info.type == REMIXAPI_CAMERA_TYPE_WORLD) std::memcpy(m_projection.data(), info.projection, sizeof(info.projection));
+      if (info.type == REMIXAPI_CAMERA_TYPE_VIEW_MODEL) std::memcpy(m_viewModelView, info.view, sizeof(info.view));
       remixapi_CameraTemporalEXT temporal = {};
       temporal.sType = REMIXAPI_STRUCT_TYPE_CAMERA_TEMPORAL_EXT;
       temporal.worldEpoch = data.read<std::uint64_t>();
@@ -1016,7 +1093,36 @@ void Runtime::framePacket(const Bytes &bytes) {
         check(m_api.UpdateLightDefinition(m_daylight,&sunlight));
       }
       info.pNext = &temporal;
+      // VR: the world camera at the head; the sky turns with it.
+      float game[4][4] = {};
+      std::memcpy(game, info.view, sizeof(game));
+      if (m_vr.active() && (info.type == REMIXAPI_CAMERA_TYPE_WORLD || info.type == REMIXAPI_CAMERA_TYPE_SKY))
+        m_vr.composeView(info.view, info.type == REMIXAPI_CAMERA_TYPE_WORLD);
       check(m_api.SetupCamera(&info));
+      if (m_vr.active() && info.type == REMIXAPI_CAMERA_TYPE_SKY) {
+        m_skyInfo = info;
+        m_skyTemporal = temporal;
+        m_skyTemporal.pNext = nullptr;
+        m_skyPending = true;
+      }
+      if (m_vr.active() && info.type == REMIXAPI_CAMERA_TYPE_WORLD && m_skyPending) {
+        // The vanilla sky is drawn with the game camera's rotation G already applied
+        // (its camera is the identity): the head's view H then takes H * G^T, so the
+        // sky stays put in the world as the head turns.
+        float head[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
+        m_vr.composeView(head, false);
+        for (int c = 0; c < 3; ++c)
+          for (int r = 0; r < 3; ++r) {
+            float sum = 0;
+            for (int k = 0; k < 3; ++k) sum += head[k][r] * game[k][c];
+            m_skyInfo.view[c][r] = sum;
+          }
+        for (int i = 0; i < 3; ++i) m_skyInfo.view[3][i] = m_skyInfo.view[i][3] = 0;
+        m_skyInfo.view[3][3] = 1;
+        m_skyInfo.pNext = &m_skyTemporal;
+        check(m_api.SetupCamera(&m_skyInfo));
+        m_skyPending = false;
+      }
       break;
     }
     case Op::Medium:
@@ -1057,6 +1163,61 @@ void Runtime::framePacket(const Bytes &bytes) {
       for (auto &row : info.transform.matrix) for (float &v : row) v = data.read<float>();
       info.categoryFlags = data.read<std::uint32_t>();
       info.doubleSided = data.read<std::uint32_t>();
+      // VR: the view model (the hand and what it holds) in the world at the right
+      // controller's grip: vanilla's hold point in front of the eye (where it puts a
+      // held item, 0.56 right, 0.52 down, 0.72 ahead) at the grip, its animations
+      // (swing, equip) about it. A world instance from then on.
+      float hand[4][4];
+      // The left arm (DirectGameClient.vrLeftHand): drawn in the left grip's space.
+      constexpr uint32_t leftHand = 1u << 30;
+      if (info.categoryFlags & leftHand) {
+        info.categoryFlags &= ~leftHand;
+        if (m_vr.active() && m_vr.hand(0, hand)) {
+          float model[4][4] = {};
+          for (int c = 0; c < 4; ++c)
+            for (int r = 0; r < 4; ++r)
+              model[c][r] = r < 3 ? info.transform.matrix[r][c] * (c < 3 ? m_handScale : 1.f) : (c == 3 ? 1.f : 0.f);
+          for (int c = 0; c < 3; ++c) model[3][c] *= m_handScale;
+          for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 4; ++c) {
+              float sum = 0;
+              for (int k = 0; k < 4; ++k) sum += hand[k][r] * model[c][k];
+              info.transform.matrix[r][c] = sum;
+            }
+          info.categoryFlags &= ~uint32_t(REMIXAPI_INSTANCE_CATEGORY_BIT_VIEW_MODEL);
+        }
+      } else if (m_vr.active() && (info.categoryFlags & REMIXAPI_INSTANCE_CATEGORY_BIT_VIEW_MODEL) && m_vr.hand(1, hand)) {
+        float model[4][4] = {}, anchored[4][4] = {}, viewed[4][4] = {}, world[4][4] = {};
+        for (int c = 0; c < 4; ++c)
+          for (int r = 0; r < 4; ++r) model[c][r] = r < 3 ? info.transform.matrix[r][c] : (c == 3 ? 1.f : 0.f);
+        const auto multiply = [](const float a[4][4], const float b[4][4], float out[4][4]) {
+          for (int c = 0; c < 4; ++c)
+            for (int r = 0; r < 4; ++r) {
+              float sum = 0;
+              for (int k = 0; k < 4; ++k) sum += a[k][r] * b[c][k];
+              out[c][r] = sum;
+            }
+        };
+        const float anchor[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {-.56f, .52f, .72f, 1}};
+        float adjusted[4][4] = {};
+        multiply(m_viewModelView, model, viewed);
+        multiply(anchor, viewed, anchored);
+        multiply(m_handAdjust, anchored, adjusted);
+        multiply(hand, adjusted, world);
+        for (int r = 0; r < 3; ++r)
+          for (int c = 0; c < 4; ++c) info.transform.matrix[r][c] = world[c][r];
+        info.categoryFlags &= ~uint32_t(REMIXAPI_INSTANCE_CATEGORY_BIT_VIEW_MODEL);
+      }
+      // A mirroring transform (vanilla's held blocks and tools: a negative scale)
+      // turns a one-sided mesh's outside into back faces, which rays pass: its
+      // unlit inside showed. Both sides then.
+      {
+        const auto &m = info.transform.matrix;
+        const float det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
+                          m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+                          m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+        if (det < 0) info.doubleSided = 1;
+      }
       remixapi_InstanceInfoBlendEXT blend = {};
       blend.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BLEND_EXT;
       blend.pNext = &identity;
@@ -1110,6 +1271,28 @@ void Runtime::framePacket(const Bytes &bytes) {
         cmd.textureId = data.read<std::uint64_t>(); cmd.indexCount = data.read<std::uint32_t>();
         cmd.indexOffset = data.read<std::uint32_t>(); cmd.vertexOffset = data.read<std::int32_t>();
         cmd.flags = data.read<std::uint32_t>();
+      }
+      m_vr.setCanvas(info.displayWidth, info.displayHeight);
+      // VR: the pointer's cursor where it meets the panel (a white square in a black one).
+      if (float u, v; m_vr.pointer(u, v)) {
+        const float x = u * float(info.displayWidth), y = v * float(info.displayHeight);
+        const float size = std::max(4.f, float(info.displayHeight) / 120);
+        const auto square = [&](float half, std::uint32_t color) {
+          const std::uint32_t first = std::uint32_t(vertices.size()), at = std::uint32_t(indices.size());
+          for (const auto &[dx, dy] : {std::pair{-1.f, -1.f}, {1.f, -1.f}, {1.f, 1.f}, {-1.f, 1.f}}) {
+            remixapi_UIVertex vertex{};
+            vertex.x = x + dx * half; vertex.y = y + dy * half; vertex.color = color;
+            vertices.push_back(vertex);
+          }
+          for (std::uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) indices.push_back(first + i);
+          remixapi_UIDrawCommand command{};
+          command.indexCount = 6; command.indexOffset = at;
+          commands.push_back(command);
+        };
+        square(size, 0xff000000u);
+        square(size * .6f, 0xffffffffu);
+        info.vertexCount = std::uint32_t(vertices.size()); info.indexCount = std::uint32_t(indices.size());
+        info.commandCount = std::uint32_t(commands.size());
       }
       info.pVertices = vertices.data(); info.pIndices = indices.data(); info.pCommands = commands.data();
       check(m_api.SubmitUIDrawList(&info));

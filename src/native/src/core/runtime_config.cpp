@@ -111,6 +111,17 @@ std::string readEnvironmentVariable(const char* name) {
 #endif
 }
 
+void exportRuntimeEnvironment() {
+  for (const auto& [key, value] : runtimeConfigValues()) {
+    if (value.empty() || (key.rfind("REMIX_", 0) != 0 && key.rfind("VK_", 0) != 0)) continue;
+#if defined(_WIN32)
+    SetEnvironmentVariableA(key.c_str(), value.c_str());
+#else
+    setenv(key.c_str(), value.c_str(), 1);
+#endif
+  }
+}
+
 std::filesystem::path getRuntimeConfigPath() {
 #if defined(_WIN32)
   std::vector<wchar_t> buffer(MAX_PATH);

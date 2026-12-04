@@ -31,6 +31,18 @@ public final class Mouse {
         }else if(type==6){wheel+=py*120;int amount=(int)wheel;wheel-=amount;e.wheel=amount;}
         events.add(e);
     }
+    /** A button the VR controllers press or release (mcrtx.bridge.VrController). */
+    public static void vrButton(int button,boolean pressed){
+        if(!created||button<0||button>=down.length||down[button]==pressed)return;
+        down[button]=pressed;Event e=new Event();e.button=button;e.pressed=pressed;events.add(e);
+    }
+    /** The VR pointer on the UI panel: the cursor at display pixel (px, py), y up. */
+    public static void vrCursor(float px,float py){if(created){x=px;y=py;}}
+    /** Hotbar steps from the VR controllers: one wheel notch each. */
+    public static void vrWheel(int notches){
+        if(!created||notches==0)return;
+        Event e=new Event();e.wheel=notches*120;events.add(e);
+    }
     public static boolean next(){current=events.poll();return current!=null;}
     public static int getEventButton(){return current==null?-1:current.button;}
     public static boolean getEventButtonState(){return current!=null&&current.pressed;}

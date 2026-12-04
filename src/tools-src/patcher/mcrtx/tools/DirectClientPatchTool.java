@@ -10,7 +10,7 @@ import org.objectweb.asm.tree.*;
 /** Patches the original client at its geometry producers, preserving gameplay bytecode. */
 public final class DirectClientPatchTool implements Opcodes {
     private static final String MC="net/minecraft/client/Minecraft", R="mcrtx/render/DirectRenderer", T="mcrtx/render/DirectTransforms", X="mcrtx/render/DirectTextures";
-    private static final Set<String> ACCESS=new HashSet<String>(Arrays.asList(MC,"nw","ps","sj","ji","n","px","w","fd","lm","th","ll","cv"));
+    private static final Set<String> ACCESS=new HashSet<String>(Arrays.asList(MC,"nw","ps","sj","ji","n","px","w","fd","lm","th","ll","cv","ra","ds"));
     private static final SortedSet<String> unhandled=new TreeSet<String>();
     private static final Map<String,String> parents=new HashMap<String,String>();
     private DirectClientPatchTool() { }
@@ -126,8 +126,22 @@ public final class DirectClientPatchTool implements Opcodes {
             }
             if(node.name.equals("ra")&&signature.equals("a(F)V")){
                 method.instructions.insert(new MethodInsnNode(INVOKESTATIC,R,"beginViewModel","()V",false));
-                InsnList end=new InsnList();end.add(new MethodInsnNode(INVOKESTATIC,R,"endViewModel","()V",false));beforeReturns(method,end);
+                // VR: the hand always (the held item goes in it, vrHeldItem).
+                method.instructions.insert(callThis("DirectGameClient","vrHandBegin","(Lra;)V"));
+                InsnList end=new InsnList();end.add(callThis("DirectGameClient","vrHandEnd","(Lra;)V"));
+                end.add(new MethodInsnNode(INVOKESTATIC,R,"endViewModel","()V",false));
+                end.add(new MethodInsnNode(INVOKESTATIC,"DirectGameClient","vrLeftHand","()V",false));beforeReturns(method,end);
             }
+            // VR motion controls: chops on one block keep its progress between them (the
+            // controllers reset it every tick the attack is not held).
+            if((node.name.equals("os")||node.name.equals("xk"))&&signature.equals("a()V")){
+                InsnList keep=new InsnList();LabelNode reset=new LabelNode();
+                keep.add(new MethodInsnNode(INVOKESTATIC,"VrMotion","keepMining","()Z",false));
+                keep.add(new JumpInsnNode(IFEQ,reset));keep.add(new InsnNode(RETURN));keep.add(reset);
+                method.instructions.insert(keep);
+            }
+            // VR: after the first-person arm, what it holds (as the third person's).
+            if(node.name.equals("ds")&&signature.equals("b()V"))beforeReturns(method,callThis("DirectGameClient","vrHeldItem","(Lds;)V"));
             for(AbstractInsnNode instruction:method.instructions.toArray()) {
                 if(!(instruction instanceof MethodInsnNode))continue;
                 MethodInsnNode call=(MethodInsnNode)instruction;

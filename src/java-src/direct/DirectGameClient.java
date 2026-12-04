@@ -35,8 +35,67 @@ public final class DirectGameClient {
         game.J=false;
         try{game.d();}catch(Throwable cleanup){cleanup.printStackTrace();Display.destroy();}
     }
-    public static void started(Minecraft game){metricsAt=0;frameRates="Direct Remix";DirectGameWorld.reset();DirectGameOverlays.reset();game.m=null;game.z.g=false;game.z.k=false;screen(game);McrtxSettingsCategories.applySavedSettings();}
+    public static void started(Minecraft game){mcrtx.bridge.VrController.game=game;metricsAt=0;frameRates="Direct Remix";DirectGameWorld.reset();DirectGameOverlays.reset();game.m=null;game.z.g=false;game.z.k=false;screen(game);McrtxSettingsCategories.applySavedSettings();}
     public static void screen(Minecraft game){DirectBridge.control(3,game.r!=null?1:0,0,0,null);}
+    /**
+     * VR (after the first-person hand, ItemRenderer.a(F)): the player's arm again for the
+     * left controller. In grip space (meters before the hand size): the fist at the grip,
+     * the arm back along +z, its outside to the left. Vanilla draws its map-holding left
+     * hand with the right arm too.
+     */
+    public static void vrLeftHand(){
+        Minecraft game=mcrtx.bridge.VrController.game;
+        if(!mcrtx.bridge.VrController.active()||game==null||game.h==null)return;
+        if(!DirectRenderer.beginLeftHand())return;
+        DirectTransforms.push();DirectTransforms.loadIdentity();
+        DirectTransforms.translate(0f,0f,-.1f);
+        DirectTransforms.rotate(-90f,1f,0f,0f);
+        DirectTransforms.translate(.375f,-.75f,0f);
+        mcrtx.render.DirectTextures.bind(3553,game.p.a(game.h.bA,game.h.q_()));
+        ((ds)th.a.a(game.h)).b();
+        DirectTransforms.pop();
+        DirectRenderer.endLeftHand();
+    }
+    // VR: the first-person hand is always the arm; what it holds is drawn in the arm's
+    // hand (ds.b, the arm, then vrHeldItem) as the third person draws it.
+    private static ra vrHandRenderer;
+    private static iz vrHeld;
+    public static void vrHandBegin(ra renderer){
+        vrHandRenderer=null;vrHeld=null;
+        if(!mcrtx.bridge.VrController.active())return;
+        vrHandRenderer=renderer;vrHeld=renderer.b;renderer.b=null;
+    }
+    public static void vrHandEnd(ra renderer){
+        if(vrHandRenderer==renderer)renderer.b=vrHeld;
+        vrHandRenderer=null;vrHeld=null;
+    }
+    public static void vrHeldItem(ds arm){
+        iz item=vrHeld;ra renderer=vrHandRenderer;
+        Minecraft game=mcrtx.bridge.VrController.game;
+        if(item==null||renderer==null||game==null||game.h==null)return;
+        DirectTransforms.push();
+        arm.a.d.c(.0625f);
+        DirectTransforms.translate(-.0625f,.4375f,.0625f);
+        if(item.c<256&&uu.m[item.c]!=null&&cv.a(uu.m[item.c].b())){
+            float f=.5f*.75f;
+            DirectTransforms.translate(0f,.1875f,-.3125f);
+            DirectTransforms.rotate(20f,1f,0f,0f);DirectTransforms.rotate(45f,0f,1f,0f);
+            DirectTransforms.scale(f,-f,f);
+        }else if(gm.c[item.c]!=null&&gm.c[item.c].b()){
+            float f=.625f;
+            if(gm.c[item.c].c()){DirectTransforms.rotate(180f,0f,0f,1f);DirectTransforms.translate(0f,-.125f,0f);}
+            DirectTransforms.translate(0f,.1875f,0f);
+            DirectTransforms.scale(f,-f,f);
+            DirectTransforms.rotate(-100f,1f,0f,0f);DirectTransforms.rotate(45f,0f,1f,0f);
+        }else{
+            float f=.375f;
+            DirectTransforms.translate(.25f,.1875f,-.1875f);
+            DirectTransforms.scale(f,f,f);
+            DirectTransforms.rotate(60f,0f,0f,1f);DirectTransforms.rotate(-90f,1f,0f,0f);DirectTransforms.rotate(20f,0f,0f,1f);
+        }
+        renderer.a(game.h,item);
+        DirectTransforms.pop();
+    }
     public static void begin(px renderer){
         Minecraft game=renderer.j;Display.poll();frameRates(game);
         int w=Display.getWidth(),h=Display.getHeight();
@@ -89,7 +148,10 @@ public final class DirectGameClient {
     private static float clamp(float value){return value>=0?Math.min(1,value):0;}
     public static void world(px renderer,float partial,long deadline){
         Minecraft game=renderer.j;if(game.i==null)game.i=game.h;
+        mcrtx.bridge.VrController.aim(game); // VR: the right controller aims the picking below.
         renderer.a(partial); // Ray picking remains gameplay-owned.
+        mcrtx.bridge.VrController.walkDirection(game); // VR: then the yaw walking takes (head or hand).
+        VrMotion.update(game); // VR: the right hand's swings and pushes (motion controls).
         ls camera=game.i;
         DirectGameWorld.originX=camera.bl+(camera.aM-camera.bl)*partial;
         DirectGameWorld.originY=camera.bm+(camera.aN-camera.bm)*partial;

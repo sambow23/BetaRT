@@ -1,6 +1,7 @@
 #pragma once
 #include "mcrtx/direct/protocol.hpp"
 #include "mcrtx/chunks/terrain_pipeline.hpp"
+#include "mcrtx/direct/vr.hpp"
 #include <remix/remix_native_ext.h>
 #if MCRTX_HAS_SKY
 #include <remix/remix_sky_ext.h>
@@ -25,6 +26,8 @@ public:
   std::vector<std::uint32_t> poll(unsigned maxEvents);
   TerrainPipeline &terrain() { return m_terrain; }
   std::array<std::uint64_t, 4> counts() const;
+  // The controllers, latest frame's (VR through OpenRemix's XR session).
+  VrInput vrInput() const { return m_vr.input(); }
 private:
   void run(std::filesystem::path library, unsigned width, unsigned height);
   void resourcePacket(const Bytes &bytes);
@@ -112,6 +115,19 @@ private:
   PFN_remixapi_DrawSceneInstancesEXT m_drawRetained = nullptr;
 #endif
   bool m_useRetained = false;
+  Vr m_vr;
+  // The view model camera's view (column-major): VR draws the view model at the hand.
+  float m_viewModelView[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
+  // MCRTX_VR_HAND: the hand at the grip, as offset (meters), yaw pitch roll (degrees), scale.
+  float m_handAdjust[4][4] = {};
+  // VR: this frame's sky camera, set again once the world camera gives the game's
+  // rotation (the vanilla sky's draws carry it; the head's replaces it).
+  bool m_skyPending = false;
+  remixapi_CameraInfo m_skyInfo = {};
+  remixapi_CameraTemporalEXT m_skyTemporal = {};
+  float m_handScale = .5f; // the hand size (MCRTX_VR_HAND's last value), also the left arm's
+  // x,y,z (meters, grip axes), yaw,pitch,roll (degrees), scale.
+  void handAdjust(const float h[7]);
   // Textures whose pixels are rewritten in place (Op::UpdateTexture). Without
   // the runtime's export an update recreates the texture, as before.
   struct DynamicTexture { std::uint32_t width = 0, height = 0; remixapi_Format format {}; bool dynamic = false; };

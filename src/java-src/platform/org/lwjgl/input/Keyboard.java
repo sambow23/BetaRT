@@ -38,6 +38,11 @@ public final class Keyboard {
         char text=key==14?'\b':key==28?'\r':key==15?'\t':0;
         events.add(new Event(key,pressed?text:0,pressed));
     }
+    /** A key the VR controllers press or release (mcrtx.bridge.VrController). */
+    public static void vrKey(int key,boolean pressed){
+        if(!created||key<=0||key>=down.length||down[key]==pressed)return;
+        down[key]=pressed;events.add(new Event(key,(char)0,pressed));
+    }
     public static void text(int scalar){
         if(!created||!Character.isValidCodePoint(scalar))return;
         for(char c:Character.toChars(scalar))events.add(new Event(0,c,true));

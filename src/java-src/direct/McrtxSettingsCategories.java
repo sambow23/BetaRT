@@ -7,6 +7,7 @@ final class McrtxSettingsCategories {
     private static final McrtxSettingsCategoryUi GRAPHICS = new McrtxOptionsSettingsUi("Graphics", McrtxSettings.GRAPHICS);
     private static final McrtxSettingsCategoryUi DEBUG = new McrtxOptionsSettingsUi("Debug", McrtxSettings.DEBUG);
     private static final McrtxSettingsCategoryUi MATERIAL = new McrtxMaterialSettingsUi();
+    private static final McrtxSettingsCategoryUi VR = new McrtxOptionsSettingsUi("VR", McrtxSettings.VR);
 
     private McrtxSettingsCategories() {
     }
@@ -15,6 +16,7 @@ final class McrtxSettingsCategories {
         if (category == McrtxSettingsStore.CATEGORY_GRAPHICS) return GRAPHICS;
         if (category == McrtxSettingsStore.CATEGORY_DEBUG) return DEBUG;
         if (category == McrtxSettingsStore.CATEGORY_MATERIAL) return MATERIAL;
+        if (category == McrtxSettingsStore.CATEGORY_VR) return mcrtx.bridge.VrController.active() ? VR : GAMEPLAY;
         return GAMEPLAY;
     }
 
@@ -23,5 +25,6 @@ final class McrtxSettingsCategories {
         DEBUG.applySavedSettings();
         MATERIAL.applySavedSettings();
         GRAPHICS.applySavedSettings();
+        VR.applySavedSettings(); // OpenRemix XR settings (ignored without XR)
     }
 }

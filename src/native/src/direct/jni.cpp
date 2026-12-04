@@ -76,6 +76,25 @@ JNIEXPORT jlongArray JNICALL Java_mcrtx_bridge_DirectBridge_nCounts(JNIEnv *env,
   return result;
 }
 
+// VR controllers (DirectBridge.vrInput): active, aim valid, aim yaw and pitch,
+// left stick x y, right stick x y, triggers left right, grips left right,
+// buttons (VrButton bits, as a float), head yaw, pointer valid, u, v.
+JNIEXPORT jfloatArray JNICALL Java_mcrtx_bridge_DirectBridge_nVrInput(JNIEnv *env, jclass) {
+  try {
+    const auto in = Runtime::instance().vrInput();
+    const jfloat values[] = {in.active ? 1.f : 0.f, in.aimValid ? 1.f : 0.f, in.aimYaw, in.aimPitch,
+                             in.move[0], in.move[1], in.turn[0], in.turn[1], in.trigger[0], in.trigger[1],
+                             in.grip[0], in.grip[1], float(in.buttons), in.headYaw,
+                             in.pointerValid ? 1.f : 0.f, in.pointerU, in.pointerV,
+                             in.handValid ? 1.f : 0.f, in.handOffset[0], in.handOffset[1], in.handOffset[2],
+                             in.handForward[0], in.handForward[1], in.handForward[2],
+                             in.headValid ? 1.f : 0.f, in.headOffset[0], in.headOffset[1], in.headOffset[2]};
+    jfloatArray result = env->NewFloatArray(jsize(std::size(values)));
+    if (result) env->SetFloatArrayRegion(result, 0, jsize(std::size(values)), values);
+    return result;
+  } catch (...) { return nullptr; }
+}
+
 JNIEXPORT jstring JNICALL Java_mcrtx_bridge_DirectBridge_nError(JNIEnv *env, jclass) {
   try { return env->NewStringUTF(Runtime::instance().error().c_str()); }
   catch (...) { return nullptr; }
