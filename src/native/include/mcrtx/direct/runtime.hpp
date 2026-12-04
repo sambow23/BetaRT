@@ -120,6 +120,11 @@ private:
   float m_viewModelView[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
   // MCRTX_VR_HAND: the hand at the grip, as offset (meters), yaw pitch roll (degrees), scale.
   float m_handAdjust[4][4] = {};
+  // VR: this frame's sky camera, set again once the world camera gives the game's
+  // rotation (the vanilla sky's draws carry it; the head's replaces it).
+  bool m_skyPending = false;
+  remixapi_CameraInfo m_skyInfo = {};
+  remixapi_CameraTemporalEXT m_skyTemporal = {};
   float m_handScale = .5f; // the hand size (MCRTX_VR_HAND's last value), also the left arm's
   // x,y,z (meters, grip axes), yaw,pitch,roll (degrees), scale.
   void handAdjust(const float h[7]);

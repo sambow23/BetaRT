@@ -1089,9 +1089,35 @@ void Runtime::framePacket(const Bytes &bytes) {
       }
       info.pNext = &temporal;
       // VR: the world camera at the head; the sky turns with it.
+      float game[4][4] = {};
+      std::memcpy(game, info.view, sizeof(game));
       if (m_vr.active() && (info.type == REMIXAPI_CAMERA_TYPE_WORLD || info.type == REMIXAPI_CAMERA_TYPE_SKY))
         m_vr.composeView(info.view, info.type == REMIXAPI_CAMERA_TYPE_WORLD);
       check(m_api.SetupCamera(&info));
+      if (m_vr.active() && info.type == REMIXAPI_CAMERA_TYPE_SKY) {
+        m_skyInfo = info;
+        m_skyTemporal = temporal;
+        m_skyTemporal.pNext = nullptr;
+        m_skyPending = true;
+      }
+      if (m_vr.active() && info.type == REMIXAPI_CAMERA_TYPE_WORLD && m_skyPending) {
+        // The vanilla sky is drawn with the game camera's rotation G already applied
+        // (its camera is the identity): the head's view H then takes H * G^T, so the
+        // sky stays put in the world as the head turns.
+        float head[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
+        m_vr.composeView(head, false);
+        for (int c = 0; c < 3; ++c)
+          for (int r = 0; r < 3; ++r) {
+            float sum = 0;
+            for (int k = 0; k < 3; ++k) sum += head[k][r] * game[k][c];
+            m_skyInfo.view[c][r] = sum;
+          }
+        for (int i = 0; i < 3; ++i) m_skyInfo.view[3][i] = m_skyInfo.view[i][3] = 0;
+        m_skyInfo.view[3][3] = 1;
+        m_skyInfo.pNext = &m_skyTemporal;
+        check(m_api.SetupCamera(&m_skyInfo));
+        m_skyPending = false;
+      }
       break;
     }
     case Op::Medium:
